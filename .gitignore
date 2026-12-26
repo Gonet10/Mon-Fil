@@ -1,0 +1,3 @@
+# Données personnelles du site : jamais sur GitHub.
+data/*
+!data/.htaccess

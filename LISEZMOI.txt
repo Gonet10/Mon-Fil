@@ -1,0 +1,39 @@
+MON FIL : INSTALLATION SUR O2SWITCH
+
+Les noms des menus cPanel peuvent varier légèrement.
+
+1. Créer l'adresse
+   cPanel > Domaines : créez un sous-domaine, par exemple infos.votredomaine.fr.
+   Notez son dossier (« racine du document »).
+   cPanel > SSL / Let's Encrypt : créez le certificat de ce sous-domaine.
+   Le site n'accepte que les adresses en https.
+
+2. Choisir PHP
+   cPanel > Sélectionner une version de PHP : 8.1 ou plus.
+   Extensions à cocher si elles ne le sont pas : curl, dom, mbstring, pdo_sqlite.
+
+3. Envoyer les fichiers
+   cPanel > Gestionnaire de fichiers : ouvrez le dossier du sous-domaine,
+   envoyez monfil.zip, puis faites « Extraire » dans ce même dossier.
+   Supprimez ensuite monfil.zip.
+
+4. Choisir votre mot de passe
+   Ouvrez tout de suite https://infos.votredomaine.fr et choisissez votre mot de passe.
+   Tant que ce n'est pas fait, toute personne connaissant l'adresse pourrait le faire.
+   Laissez « Base de données » sur le choix automatique.
+   La première relève dure quelques secondes.
+
+5. Relève automatique (conseillé)
+   Dans Mon fil > Réglages > Mise à jour, copiez la commande affichée.
+   cPanel > Tâches Cron : choisissez « deux fois par heure » et collez la commande.
+
+SUR TÉLÉPHONE
+   Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
+
+MOT DE PASSE OUBLIÉ
+   Supprimez data/config.php dans le gestionnaire de fichiers, puis rouvrez le site :
+   l'installation recommence avec les réglages et les sources de départ.
+
+SAUVEGARDE ET MISE À JOUR
+   Tout ce qui vous appartient est dans le dossier « data ».
+   Pour installer une nouvelle version, remplacez tout sauf « data ».
