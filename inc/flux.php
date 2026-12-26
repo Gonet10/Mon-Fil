@@ -279,8 +279,40 @@ function image_sure(string $url, string $base): string
     return preg_match('~^https://[^\s"\'<>]+$~i', $url) ? $url : '';
 }
 
+/**
+ * Certaines sources codent leurs balises deux fois : « <p> » s'afficherait alors en toutes lettres.
+ * On rétablit les balises connues, sauf dans les extraits de code où elles sont voulues.
+ */
+function retablir_balises(string $html): string
+{
+    if (!preg_match('~&(amp;)*(lt|#0*60|#x0*3c);~i', $html)) {
+        return $html;
+    }
+    $noms = 'p|br|hr|div|span|section|article|header|footer|aside|main|strong|b|em|i|u|s|small|big|mark|font|center|a|img|picture|source|figure|figcaption|h[1-6]|ul|ol|li|dl|dt|dd|blockquote|q|cite|table|thead|tbody|tfoot|tr|td|th|sub|sup|iframe|video|audio|script|style|noscript|button|form|input|label|svg|path|time|abbr';
+    $lt = '&(?:amp;)*(?:lt|\#0*60|\#x0*3c);';
+    $gt = '(?:&(?:amp;)*(?:gt|\#0*62|\#x0*3e);|>)';
+    $morceaux = preg_split('~(<(?:code|pre)\b.*?</(?:code|pre)>)~is', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    foreach ($morceaux as $i => $m) {
+        if ($i % 2) {
+            continue;
+        }
+        $m = preg_replace("~$lt!--.*?--$gt~is", '', $m) ?? $m;
+        $m = preg_replace_callback("~$lt(/?(?:$noms)(?:\s(?:(?!$lt)[^<>])*?)?\s*/?)$gt~i", function (array $t): string {
+            $dedans = $t[1];
+            for ($n = 0; $n < 3 && str_contains($dedans, '&'); $n++) {
+                $dedans = htmlspecialchars_decode($dedans, ENT_QUOTES | ENT_HTML5);
+            }
+            return '<' . str_replace(['<', '>'], '', $dedans) . '>';
+        }, $m) ?? $m;
+        // Balise restée ouverte parce que la source a coupé son résumé au milieu.
+        $morceaux[$i] = $i === count($morceaux) - 1 ? (preg_replace("~$lt/?(?:$noms)(?:\s(?:(?!$gt)[^<>])*)?(…|\.{3})?\s*$~iu", '', $m) ?? $m) : $m;
+    }
+    return implode('', $morceaux);
+}
+
 function texte_simple(string $html): string
 {
+    $html = retablir_balises($html);
     $t = preg_replace(['~<(script|style)\b.*?</\1>~is', '~</?(p|br|div|li|h\d|figure|figcaption|blockquote|tr)\b[^>]*>~i'], ' ', $html) ?? $html;
     $t = html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $t = mb_scrub($t);
@@ -311,6 +343,7 @@ function nettoyer_html(string $html, string $base, string $imageUne): string
     if (trim($html) === '') {
         return '';
     }
+    $html = retablir_balises($html);
     $avant = libxml_use_internal_errors(true);
     $entree = new DOMDocument();
     $entree->loadHTML('<?xml encoding="UTF-8"><html><body>' . mb_scrub($html) . '</body></html>', LIBXML_NONET);
@@ -409,6 +442,23 @@ function meme_image(string $a, string $b): bool
 
 // --- Mise à jour -------------------------------------------------------
 
+/** Répare une seule fois les articles enregistrés avant la correction des balises codées deux fois. */
+function reparer_articles(): void
+{
+    if (lire_reglage('reparation') === 'balises') {
+        return;
+    }
+    ecrire_reglage('reparation', 'balises');
+    $lignes = requete("SELECT id, titre, resume, contenu, url, image, source_nom FROM fil_articles WHERE contenu LIKE '%&lt;%' OR contenu LIKE '%&amp;lt;%' OR resume LIKE '%<%' OR resume LIKE '%&lt;%' OR titre LIKE '%<%' OR titre LIKE '%&lt;%'")->fetchAll();
+    foreach ($lignes as $a) {
+        // Titre et résumé sont stockés en texte simple : on les recode avant de les relire.
+        $titre = texte_simple(htmlspecialchars($a['titre'], ENT_NOQUOTES)) ?: $a['titre'];
+        $contenu = nettoyer_html($a['contenu'], $a['url'], $a['image']);
+        $resume = texte_simple(htmlspecialchars($a['resume'], ENT_NOQUOTES)) ?: couper(texte_simple($contenu), 230);
+        requete('UPDATE fil_articles SET titre = ?, resume = ?, contenu = ?, recherche = ? WHERE id = ?', [$titre, $resume, $contenu, normaliser("$titre $resume " . $a['source_nom']), $a['id']]);
+    }
+}
+
 function enregistrer(array $source, array $articles): int
 {
     $verbe = est_mysql(bd()) ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
@@ -486,7 +536,7 @@ function ajouter_site(int $theme, string $nom, string $site): int
 
 function est_perime(): bool
 {
-    if (ajouts_en_attente()) {
+    if (ajouts_en_attente() || lire_reglage('reparation') !== 'balises') {
         return true;
     }
     // Marge de 2 minutes pour que la tâche planifiée ne saute pas un tour sur deux.
@@ -503,6 +553,7 @@ function actualiser(): ?int
     @set_time_limit(300);
     ignore_user_abort(true);
     ecrire_reglage('derniere', (string) time());
+    reparer_articles();
     $aChercher = appliquer_ajouts();
     $sources = [];
     foreach (requete('SELECT s.* FROM fil_sources s JOIN fil_themes t ON t.id = s.theme_id WHERE t.actif = 1 ORDER BY s.id DESC') as $s) {
