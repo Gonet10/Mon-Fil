@@ -197,6 +197,7 @@
       const r = await api('actualiser', {}, { force });
       etat = await api('etat');
       releveEnCours = false;
+      if (mur) peindreFiltres();
       // En haut du mur, on affiche tout de suite ; sinon on prévient sans déplacer la lecture.
       if (r.nouveaux && (!mur || scrollY < 200)) { attente = 0; if (mur) await charger(true); else articles = []; }
       else {
@@ -447,6 +448,7 @@
       else if (d.derniere > etat.derniere) {
         // La tâche planifiée est passée entre-temps.
         etat = d;
+        if (mur) peindreFiltres();
         if (mur && scrollY < 200) charger(true);
         else if (!mur) articles = [];
         peindreEntete();

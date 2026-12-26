@@ -427,8 +427,68 @@ function enregistrer(array $source, array $articles): int
     return $nouveaux;
 }
 
+function ajouts_en_attente(): bool
+{
+    return lire_reglage('ajouts') !== (require __DIR__ . '/ajouts.php')['cle'];
+}
+
+/** Crée les thèmes et sources livrés avec une mise à jour. Renvoie les sites dont il reste à chercher le flux. */
+function appliquer_ajouts(): array
+{
+    if (!ajouts_en_attente()) {
+        return [];
+    }
+    $ajouts = require __DIR__ . '/ajouts.php';
+    ecrire_reglage('ajouts', $ajouts['cle']);
+    $themes = [];
+    foreach (requete('SELECT id, nom FROM fil_themes') as $t) {
+        $themes[normaliser($t['nom'])] = (int) $t['id'];
+    }
+    $connues = requete('SELECT url FROM fil_sources')->fetchAll(PDO::FETCH_COLUMN);
+    $aChercher = [];
+    foreach ($ajouts['themes'] as [$nom, $couleur, $sources]) {
+        $id = $themes[normaliser($nom)] ?? 0;
+        if (!$id) {
+            requete('INSERT INTO fil_themes (nom, couleur, actif, rang) VALUES (?, ?, 1, ?)', [$nom, $couleur, (int) requete('SELECT MAX(rang) FROM fil_themes')->fetchColumn() + 1]);
+            $id = (int) bd()->lastInsertId();
+        }
+        foreach ($sources['flux'] as [$n, $url]) {
+            if (!in_array($url, $connues, true)) {
+                requete('INSERT INTO fil_sources (theme_id, nom, url) VALUES (?, ?, ?)', [$id, $n, $url]);
+            }
+        }
+        foreach ($sources['sites'] as [$n, $site]) {
+            $aChercher[] = [$id, $n, $site];
+        }
+    }
+    return $aChercher;
+}
+
+/** Ajoute un site si son flux répond et a publié depuis moins de 45 jours. Renvoie le nombre d'articles. */
+function ajouter_site(int $theme, string $nom, string $site): int
+{
+    try {
+        [$url, $flux] = trouver_flux($site);
+        $actif = max(array_column($flux['articles'], 'publie')) > time() - 45 * 86400;
+        if (!$actif || requete('SELECT 1 FROM fil_sources WHERE url = ?', [$url])->fetchColumn()) {
+            return 0;
+        }
+        requete('INSERT INTO fil_sources (theme_id, nom, url, derniere) VALUES (?, ?, ?, ?)', [$theme, $nom, $url, time()]);
+        return enregistrer(['id' => (int) bd()->lastInsertId(), 'theme_id' => $theme, 'nom' => $nom], $flux['articles']);
+    } catch (Throwable $x) {
+        if (bd()->inTransaction()) {
+            bd()->rollBack();
+        }
+        error_log("Mon fil, $nom non ajouté : " . $x->getMessage());
+        return 0;
+    }
+}
+
 function est_perime(): bool
 {
+    if (ajouts_en_attente()) {
+        return true;
+    }
     // Marge de 2 minutes pour que la tâche planifiée ne saute pas un tour sur deux.
     return time() - (int) lire_reglage('derniere', '0') >= 60 * (int) lire_reglage('intervalle', '30') - 120;
 }
@@ -440,17 +500,20 @@ function actualiser(): ?int
     if (!$verrou || !flock($verrou, LOCK_EX | LOCK_NB)) {
         return null;
     }
-    @set_time_limit(180);
+    @set_time_limit(300);
     ignore_user_abort(true);
     ecrire_reglage('derniere', (string) time());
+    $aChercher = appliquer_ajouts();
     $sources = [];
-    foreach (requete('SELECT s.* FROM fil_sources s JOIN fil_themes t ON t.id = s.theme_id WHERE t.actif = 1') as $s) {
+    foreach (requete('SELECT s.* FROM fil_sources s JOIN fil_themes t ON t.id = s.theme_id WHERE t.actif = 1 ORDER BY s.id DESC') as $s) {
+        // Un article présent dans deux flux va à la source ajoutée en dernier, souvent plus spécialisée.
         $sources[$s['id']] = $s;
     }
     $nouveaux = 0;
     foreach (array_chunk($sources, 10, true) as $lot) {
-        foreach (telecharger($lot) as $id => $r) {
-            $s = $lot[$id];
+        $reponses = telecharger($lot);
+        foreach ($lot as $id => $s) {
+            $r = $reponses[$id];
             $erreur = $r['erreur'];
             if ($erreur === '' && $r['code'] !== 304) {
                 try {
@@ -476,6 +539,9 @@ function actualiser(): ?int
                 requete('UPDATE fil_sources SET erreur = ?, derniere = ?, etag = ?, modifie = ? WHERE id = ?', ['', time(), mb_strcut($r['etag'], 0, 255), mb_strcut($r['modifie'], 0, 100), $id]);
             }
         }
+    }
+    foreach ($aChercher as [$theme, $nom, $site]) {
+        $nouveaux += ajouter_site($theme, $nom, $site);
     }
     requete('DELETE FROM fil_articles WHERE favori = 0 AND publie < ?', [time() - 86400 * (int) lire_reglage('conservation', '30')]);
     flock($verrou, LOCK_UN);
