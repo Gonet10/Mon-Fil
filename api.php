@@ -85,6 +85,7 @@ function etat(): array
         'derniere' => (int) lire_reglage('derniere', '0'),
         'automatique' => time() - (int) lire_reglage('tache', '0') < 2 * 86400,
         'perime' => est_perime(),
+        'version' => VERSION . ' du ' . DATE_VERSION,
         'commande' => '/usr/local/bin/php ' . realpath(__DIR__) . '/cron.php',
     ];
 }

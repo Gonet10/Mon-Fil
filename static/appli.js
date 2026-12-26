@@ -373,7 +373,8 @@
           f.reset();
           avis(d.message);
         })),
-      el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: async () => { try { await api('deconnexion', {}, {}); location.href = './'; } catch (x) { avis(x.message); } } }, 'Se déconnecter'))));
+      el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: async () => { try { await api('deconnexion', {}, {}); location.href = './'; } catch (x) { avis(x.message); } } }, 'Se déconnecter')),
+      el('p', { classe: 'discret' }, `Mon fil, version ${etat.version}`)));
     scrollTo(0, y);
   }
 
