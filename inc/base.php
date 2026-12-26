@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.1';
+const VERSION = '1.2';
 const DATE_VERSION = '26 décembre 2026';
 
 const DOSSIER_DATA = __DIR__ . '/../data';

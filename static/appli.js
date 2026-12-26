@@ -8,6 +8,7 @@
     lune: 'M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z',
     retour: 'M15 5l-7 7 7 7',
     croix: 'M6 6l12 12M18 6L6 18',
+    partage: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
   };
 
@@ -241,6 +242,44 @@
     if (etat.perime && !releveEnCours) relever(false);
   }
 
+  // --- Partage ---------------------------------------------------------
+
+  // On partage l'adresse d'origine de l'article : vos proches n'ont pas besoin de votre mot de passe.
+  function adresseSimple(url) {
+    try {
+      const u = new URL(url);
+      for (const cle of [...u.searchParams.keys()]) if (/^(utm_|xtor$|at_)/.test(cle)) u.searchParams.delete(cle);
+      if (/^#?(xtor|utm_)/.test(u.hash)) u.hash = '';
+      return u.href;
+    } catch { return url; }
+  }
+
+  async function copier(texte) {
+    try { await navigator.clipboard.writeText(texte); avis('Lien copié.'); } catch { prompt('Copiez ce lien :', texte); }
+  }
+
+  function partager(a) {
+    const url = adresseSimple(a.url);
+    const code = encodeURIComponent;
+    const message = code(`${a.titre}\n${url}`);
+    const fermer = () => fenetre.close();
+    const choix = (nom, href, externe) => el('a', { classe: 'secondaire', href, target: externe ? '_blank' : null, rel: externe ? 'noopener noreferrer' : null, onclick: () => setTimeout(fermer, 100) }, nom);
+    const bouton = (nom, action) => el('button', { classe: 'secondaire', type: 'button', onclick: () => { fermer(); action(); } }, nom);
+    const mobile = matchMedia('(pointer: coarse)').matches;
+    const fenetre = el('dialog', { classe: 'partage', 'aria-labelledby': 'titre-partage', onclose: () => fenetre.remove(), onclick: (e) => { if (e.target === fenetre) fermer(); } },
+      el('div', {},
+        el('div', { classe: 'partage-haut' }, el('h2', { id: 'titre-partage' }, "Partager l'article"), el('button', { classe: 'croix', type: 'button', 'aria-label': 'Fermer', onclick: fermer }, icone('croix'))),
+        el('p', { classe: 'discret' }, a.titre),
+        choix('WhatsApp', `https://wa.me/?text=${message}`, true),
+        // « ?& » est la forme comprise à la fois par iPhone et Android.
+        mobile ? choix('SMS', `sms:?&body=${message}`) : null,
+        choix('E-mail', `mailto:?subject=${code(a.titre)}&body=${code(`Bonjour,\r\n\r\nCet article peut vous intéresser :\r\n${a.titre}\r\n${url}`)}`),
+        bouton('Copier le lien', () => copier(url)),
+        mobile && navigator.share ? bouton('Autre application', () => navigator.share({ title: a.titre, url }).catch(() => {})) : null));
+    document.body.append(fenetre);
+    fenetre.showModal();
+  }
+
   // --- Lecture ---------------------------------------------------------
 
   function changerTaille(delta) {
@@ -271,9 +310,10 @@
     const montrerTexte = a.complet || texte.length > plat(a.resume).length + 60;
     appli.replaceChildren(
       el('div', { classe: 'barre' }, el('div', {},
-        el('button', { classe: 'principal retour', type: 'button', onclick: quitter }, icone('retour'), 'Retour'),
+        el('button', { classe: 'principal retour', type: 'button', onclick: quitter }, icone('retour'), el('span', {}, 'Retour')),
         el('button', { classe: 'carre petit', type: 'button', 'aria-label': 'Réduire le texte', onclick: () => changerTaille(-2) }, 'A'),
         el('button', { classe: 'carre grand', type: 'button', 'aria-label': 'Agrandir le texte', onclick: () => changerTaille(2) }, 'A'),
+        el('button', { classe: 'carre accentue', type: 'button', 'aria-label': "Partager l'article", title: 'Partager', onclick: () => partager(a) }, icone('partage')),
         boutonEtoile(a, 'carre etoile'))),
       el('article', { classe: 'lecture', teinte: a.couleur || '#53636F' },
         a.image ? vignette(a, true) : null,
@@ -284,7 +324,9 @@
           chapo && !(montrerTexte && texte.startsWith(debut)) ? el('p', { classe: 'chapo' }, a.resume) : null,
           montrerTexte ? contenu : null,
           a.complet ? null : el('p', { classe: 'discret' }, `${a.source} ne fournit qu'un extrait. L'article complet s'ouvre sur son site.`),
-          el('a', { classe: 'site' + (a.complet ? '' : ' fort'), href: a.url, target: '_blank', rel: 'noopener noreferrer' }, `Lire sur ${a.source}`))));
+          el('div', { classe: 'suites' },
+            el('a', { classe: 'site' + (a.complet ? '' : ' fort'), href: a.url, target: '_blank', rel: 'noopener noreferrer' }, `Lire sur ${a.source}`),
+            el('button', { classe: 'site', type: 'button', onclick: () => partager(a) }, icone('partage'), 'Partager')))));
     scrollTo(0, 0);
     if (!a.lu) {
       const jumeau = articles.find((x) => x.id === a.id);
@@ -381,6 +423,7 @@
   // --- Navigation ------------------------------------------------------
 
   function afficher() {
+    document.querySelector('.partage')?.close();
     const h = location.hash.slice(1);
     const m = h.match(/^article\/(\d+)$/);
     if (m) ecranArticle(m[1]);

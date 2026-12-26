@@ -22,7 +22,7 @@ a { color: var(--accent); }
 .principal { min-height: 46px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--sur-accent); font-weight: 700; }
 .secondaire { min-height: 46px; padding: 0 18px; border: 1px solid var(--trait); border-radius: 8px; background: var(--carte); font-weight: 700; }
 .carre { width: 46px; height: 46px; padding: 0; border: 1px solid var(--trait); border-radius: 8px; background: var(--carte); display: grid; place-items: center; flex: none; }
-.etoile { color: var(--accent); }
+.etoile, .accentue { color: var(--accent); }
 .etoile[aria-pressed=true] svg { fill: currentColor; }
 input:not([type=checkbox]), select { width: 100%; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--doux); border-radius: 8px; background: var(--fond); }
 ::placeholder { color: var(--doux); opacity: 1; }
@@ -101,7 +101,19 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .contenu td, .contenu th { border: 1px solid var(--trait); padding: 6px 10px; text-align: left; }
 .chapo { font-size: var(--taille, 20px); line-height: 1.5; font-weight: 700; }
 .site { display: inline-flex; align-items: center; min-height: 48px; margin-top: 8px; padding: 0 20px; border: 2px solid var(--accent); border-radius: 8px; font-size: 17px; font-weight: 700; text-decoration: none; }
+.suites { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+button.site { gap: 8px; background: none; color: var(--accent); }
 .site.fort { background: var(--accent); color: var(--sur-accent); }
+
+/* Partage */
+.partage { width: min(420px, calc(100% - 32px)); padding: 0; border: 0; border-radius: 12px; background: var(--carte); color: var(--encre); }
+.partage::backdrop { background: rgb(0 0 0 / .55); }
+.partage > div { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+.partage-haut { display: flex; align-items: center; justify-content: space-between; }
+.partage-haut .croix { margin: -8px -10px -8px 0; }
+.partage h2 { font-weight: 600; font-size: 24px; }
+.partage .discret { margin-bottom: 6px; overflow-wrap: anywhere; }
+.partage .secondaire { min-height: 50px; display: flex; align-items: center; justify-content: center; color: var(--encre); text-decoration: none; font-size: 17px; }
 
 /* Réglages */
 .reglages { max-width: 1100px; gap: 24px; }
@@ -130,4 +142,6 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 @media (max-width: 359px) {
   .outils { flex-wrap: wrap; }
   .outils label { flex-basis: 100%; }
+  .retour span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .retour { padding-right: 10px; }
 }
