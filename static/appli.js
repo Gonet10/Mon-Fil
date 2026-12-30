@@ -629,8 +629,9 @@
       return c.toDataURL('image/jpeg', 0.86);
     }
 
-    /** Fenêtre d'ajout d'image : coller, choisir un fichier ou glisser. */
-    function choisirImage(n, fini) {
+    /** Champ d'image : coller, choisir un fichier ou glisser. « dire » affiche un message, « change » suit la présence d'une image. */
+    function champImage(dire, change) {
+      const vide = "Aucune image à coller. Faites d'abord une capture d'écran ou copiez une image.";
       let image = '';
       const tactile = matchMedia('(pointer: coarse)').matches;
       const coller = navigator.clipboard?.read ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
@@ -639,45 +640,62 @@
             const type = x.types.find((t) => t.startsWith('image/'));
             if (type) return recevoir(await x.getType(type));
           }
-          dire("Aucune image à coller. Faites d'abord une capture d'écran ou copiez une image.");
+          dire(vide);
         } catch { dire(tactile ? "Le collage n'a pas été autorisé. Vous pouvez choisir une photo." : "Le collage n'a pas été autorisé. Essayez avec Ctrl + V, ou choisissez un fichier."); }
       } }, 'Coller') : null;
       const consigne = el('p', {}, tactile ? (coller ? "Copiez votre capture d'écran puis appuyez sur Coller, ou choisissez une photo." : 'Choisissez une photo ou une capture.') : "Faites une capture d'écran, puis collez-la ici avec Ctrl + V. Vous pouvez aussi glisser une image.");
       const zone = el('div', { classe: 'depot' }, consigne);
-      const fichier = el('input', { classe: 'cache', type: 'file', accept: 'image/*', onchange: () => { if (fichier.files[0]) recevoir(fichier.files[0]); fichier.value = ''; } });
+      const fichier = el('input', { classe: 'cache', type: 'file', accept: 'image/*', tabindex: -1, 'aria-label': 'Fichier image', onchange: () => { if (fichier.files[0]) recevoir(fichier.files[0]); fichier.value = ''; } });
+      const retirer = el('button', { classe: 'secondaire', type: 'button', hidden: true, onclick: () => montrer('') }, "Retirer l'image");
+      function montrer(nouvelle) {
+        image = nouvelle;
+        zone.replaceChildren(image ? el('img', { src: image, alt: "Aperçu de l'image" }) : consigne);
+        retirer.hidden = !image;
+        change?.(Boolean(image));
+      }
+      async function recevoir(f) {
+        dire('');
+        try { montrer(await preparerImage(f)); } catch (x) { dire(x.message); }
+      }
+      return {
+        zone,
+        boutons: el('div', { classe: 'choix' }, coller, el('button', { classe: 'secondaire', type: 'button', onclick: () => fichier.click() }, tactile ? 'Choisir une photo' : 'Choisir un fichier'), retirer, fichier),
+        valeur: () => image.slice(image.indexOf(',') + 1),
+        brancher(fenetre) {
+          const surCollage = (e) => {
+            const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
+            // Du texte collé dans un champ de saisie suit son cours normal.
+            if (!f && e.target.matches?.('input, textarea')) return;
+            e.preventDefault();
+            if (f) recevoir(f); else dire(vide);
+          };
+          document.addEventListener('paste', surCollage);
+          fenetre.addEventListener('close', () => document.removeEventListener('paste', surCollage));
+          fenetre.addEventListener('dragover', (e) => e.preventDefault());
+          fenetre.addEventListener('drop', (e) => { if (!e.dataTransfer.files[0]) return; e.preventDefault(); recevoir(e.dataTransfer.files[0]); });
+        }
+      };
+    }
+
+    /** Fenêtre d'ajout d'image à une note existante. */
+    function choisirImage(n, fini) {
       const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
       const dire = (t) => { erreur.textContent = t; erreur.hidden = !t; };
       const valider = el('button', { classe: 'principal', disabled: true }, 'Enregistrer dans Notion');
-      async function recevoir(f) {
-        dire('');
-        try {
-          image = await preparerImage(f);
-          zone.replaceChildren(el('img', { src: image, alt: "Aperçu de l'image" }));
-          valider.disabled = false;
-        } catch (x) { dire(x.message); }
-      }
+      const champ = champImage(dire, (presente) => { valider.disabled = !presente; });
       const form = el('form', { onsubmit: async (e) => {
         e.preventDefault();
         valider.disabled = true;
         dire('');
         try {
-          const r = await api('note_image', {}, { id: n.id, image: image.slice(image.indexOf(',') + 1) });
+          const r = await api('note_image', {}, { id: n.id, image: champ.valeur() });
           fenetre.close();
           avis('Image ajoutée dans Notion.');
           fini(r.image);
         } catch (x) { dire(x.message); valider.disabled = false; }
-      } }, el('p', { classe: 'discret' }, `L'image sera placée en haut de la page « ${n.titre} », dans Notion.`), zone,
-      el('div', { classe: 'choix' }, coller, el('button', { classe: 'secondaire', type: 'button', onclick: () => fichier.click() }, tactile ? 'Choisir une photo' : 'Choisir un fichier'), fichier), erreur, valider);
+      } }, el('p', { classe: 'discret' }, `L'image sera placée en haut de la page « ${n.titre} », dans Notion.`), champ.zone, champ.boutons, erreur, valider);
       const fenetre = dialogue('Ajouter une image', form);
-      const surCollage = (e) => {
-        const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
-        e.preventDefault();
-        if (f) recevoir(f); else dire("Aucune image à coller. Faites d'abord une capture d'écran ou copiez une image.");
-      };
-      document.addEventListener('paste', surCollage);
-      fenetre.addEventListener('close', () => document.removeEventListener('paste', surCollage));
-      fenetre.addEventListener('dragover', (e) => e.preventDefault());
-      fenetre.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) recevoir(e.dataTransfer.files[0]); });
+      champ.brancher(fenetre);
     }
 
     function tuileNote(n) {
@@ -833,6 +851,7 @@
       const titre = el('input', { type: 'text', required: true, maxlength: 300 });
       titre.value = n ? n.titre : '';
       const texte = n ? null : el('textarea', { rows: 5 });
+      const photo = n ? null : champImage((t) => { erreur.textContent = t; erreur.hidden = !t; });
       const choix = el('div', { classe: 'choix' }, tags.map((t) => el('label', { teinte: t.couleur }, el('input', { type: 'radio', name: 'tag', value: t.id, required: true, checked: t.id === tagDepart }), el('span', {}, t.nom))));
       const form = el('form', { onsubmit: async (e) => {
         e.preventDefault();
@@ -843,20 +862,32 @@
         if (n && envoi.liens.join('\n') === n.liens.join('\n')) delete envoi.liens;
         try {
           const recu = n ? await api('note_modifier', {}, { id: n.id, ...envoi }) : await api('note_creer', {}, { ...envoi, texte: texte.value });
+          // La note existe déjà à ce stade : un échec de l'image ne doit pas la faire créer deux fois.
+          let message = n ? 'Note modifiée dans Notion.' : 'Note ajoutée dans Notion.';
+          let illustree = false;
+          if (photo?.valeur()) {
+            try { illustree = Boolean((await api('note_image', {}, { id: recu.id, image: photo.valeur() })).image); } catch (x) { message = `Note ajoutée, mais sans son image : ${x.message}`; }
+          }
           fenetre.close();
           liste = [];
           hauteur = 0;
-          avis(n ? 'Note modifiée dans Notion.' : 'Note ajoutée dans Notion.');
-          if (n) lire(n.id); else if (vue) charger(true); else location.hash = 'note/' + recu.id;
+          avis(message);
+          if (n) lire(n.id);
+          else if (vue) {
+            await charger(true);
+            const t = illustree && vue && [...vue.grille.children].find((x) => x.note.id === recu.id);
+            if (t) recadrer(t);
+          } else location.hash = 'note/' + recu.id;
         } catch (x) { erreur.textContent = x.message; erreur.hidden = false; valider.disabled = false; }
       } },
         el('label', {}, 'Titre', titre),
         el('fieldset', {}, el('legend', {}, 'Tag'), choix),
         nbLiens ? el('div', { classe: 'champ' }, el('span', {}, 'Liens'), zoneLiens, autre) : null,
+        photo ? el('div', { classe: 'champ' }, el('span', {}, 'Photo pour la vignette (facultatif)'), photo.zone, photo.boutons) : null,
         texte ? el('label', {}, 'Texte (facultatif)', texte) : null,
         erreur, valider);
       const fenetre = dialogue(n ? 'Modifier la note' : 'Nouvelle note', form);
-      if (!n) titre.focus();
+      if (photo) { photo.brancher(fenetre); titre.focus(); }
     }
 
     function dialogue(titre, contenu) {
