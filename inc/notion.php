@@ -232,7 +232,7 @@ function note_publique(array $n): array
     [$nom, $couleur, $symbole] = NOTION_TAGS[$n['tag']] ?? [$n['tag'] ?: 'À classer', '#53636F', '📄'];
     return [
         'id' => $n['id'], 'titre' => $n['titre'], 'tag' => $n['tag'], 'tagNom' => $nom, 'couleur' => $couleur,
-        'icone' => $n['icone'] ?: $symbole, 'image' => adresse_vignette($n), 'cadre' => cadre($n), 'chercher' => vignette_a_chercher($n), 'liens' => $liens,
+        'icone' => $n['icone'] ?: $symbole, 'image' => adresse_vignette($n), 'cadre' => cadre($n), 'chercher' => vignette_a_chercher($n), 'auto' => str_starts_with((string) ($n['v_source'] ?? ''), 'auto ') ? 'https://www.pexels.com/photo/' . substr($n['v_source'], 5) . '/' : '', 'liens' => $liens,
         'sites' => implode(', ', array_unique(array_map('nom_site', $liens))),
         'cree' => (int) $n['cree'], 'modifie' => (int) $n['modifie'],
         'notion' => 'https://www.notion.so/' . str_replace('-', '', $n['id']),
@@ -285,6 +285,8 @@ function note_requise(mixed $id): array
 // --- Vignettes ---------------------------------------------------------
 // Les photos placées dans Notion ont des adresses qui expirent : on en garde une copie réduite.
 
+/** Repère d'une note que le remplissage automatique doit laisser sans image. */
+const SANS_IMAGE = '-';
 const SELECT_NOTES = 'SELECT n.*, v.source AS v_source, v.modifie AS v_modifie, v.verifie AS v_verifie, c.image AS c_image, c.x AS c_x, c.y AS c_y, c.zoom AS c_zoom FROM fil_notes n LEFT JOIN fil_vignettes v ON v.id = n.id LEFT JOIN fil_cadres c ON c.id = n.id';
 
 function adresse_vignette(array $n): string
@@ -292,7 +294,7 @@ function adresse_vignette(array $n): string
     if (str_starts_with($n['image'], 'https://') && !str_starts_with($n['image'], 'https://i.ytimg.com/')) {
         return $n['image'];
     }
-    if (!empty($n['v_source'])) {
+    if (!in_array($n['v_source'] ?? '', ['', SANS_IMAGE], true)) {
         return 'api.php?a=vignette&id=' . $n['id'] . '&v=' . hash('crc32b', $n['v_source']) . ((cadre($n)['zoom'] ?? 0) > 1 ? '&g=1' : '');
     }
     return $n['image'] === 'couverture' ? '' : $n['image'];
@@ -479,7 +481,10 @@ function preparer_vignettes(array $ids): array
             continue;
         }
         $fichier = DOSSIER_VIGNETTES . "/{$n['id']}.jpg";
-        if (!$trouvee) {
+        if (!$trouvee && ($n['v_source'] === SANS_IMAGE || (str_starts_with((string) $n['v_source'], 'auto ') && is_file($fichier)))) {
+            // Toujours rien dans Notion : l'image d'illustration reste en place.
+            $noter($n, (int) $n['modifie'], $n['v_source']);
+        } elseif (!$trouvee) {
             @unlink($fichier);
             $noter($n, (int) $n['modifie'], '');
         } elseif ($trouvee[0] === $n['v_source'] && is_file($fichier)) {
@@ -503,7 +508,7 @@ function preparer_vignettes(array $ids): array
     $adresses = [];
     foreach ($notes as $id => $n) {
         $n = requete(SELECT_NOTES . ' WHERE n.id = ?', [$id])->fetch() ?: $n;
-        $adresses[$id] = ['image' => adresse_vignette($n), 'cadre' => cadre($n)];
+        $adresses[$id] = ['image' => adresse_vignette($n), 'cadre' => cadre($n), 'auto' => note_publique($n)['auto']];
     }
     return $adresses;
 }
@@ -533,6 +538,188 @@ function ajouter_image(array $d): string
         requete('INSERT INTO fil_vignettes (id, modifie, verifie, source) VALUES (?, ?, ?, ?)', [$n['id'], $n['modifie'], time(), $source]);
     }
     return adresse_vignette(note_requise($n['id']));
+}
+
+// --- Images d'illustration (Pexels) -------------------------------------
+// Pour les notes sans image : une photo libre, trouvée avec le titre. Elle reste sur ce site, Notion n'est pas modifié.
+
+/** Renvoie les photos proposées pour quelques mots, ou null si la limite horaire de Pexels est atteinte. */
+function pexels(string $mots, ?string $cle = null): ?array
+{
+    $c = curl_init((config()['pexels_api'] ?? 'https://api.pexels.com/v1') . '/search?' . http_build_query(['query' => $mots, 'locale' => 'fr-FR', 'orientation' => 'landscape', 'per_page' => 30]));
+    curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 20, CURLOPT_HTTPHEADER => ['Authorization: ' . ($cle ?? lire_reglage('pexels_cle'))]]);
+    $d = json_decode((string) curl_exec($c), true);
+    $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
+    if ($code === 429) {
+        return null;
+    }
+    if ($code === 401 || $code === 403) {
+        throw new ErreurUtilisateur('Pexels refuse la clé. Vérifiez-la dans votre compte Pexels.');
+    }
+    if ($code !== 200 || !is_array($d['photos'] ?? null)) {
+        throw new ErreurUtilisateur('Pexels ne répond pas. Réessayez dans un instant.');
+    }
+    return $d['photos'];
+}
+
+function connecter_pexels(array $d): void
+{
+    $cle = is_string($d['cle'] ?? null) ? trim($d['cle']) : '';
+    if (!preg_match('~^\w{20,100}$~', $cle)) {
+        throw new ErreurUtilisateur('Cette clé n\'a pas la bonne forme. Copiez-la en entier depuis Pexels.');
+    }
+    pexels('cuisine', $cle);
+    ecrire_reglage('pexels_cle', $cle);
+}
+
+/** Mots utiles d'un titre : sans parenthèses, émojis ni ponctuation. */
+function mots_du_titre(string $titre): string
+{
+    $t = preg_replace(['~\([^)]*\)|https?://\S+~u', "~[^\\p{L}\\p{N}'’ ]+~u", '~\s+~u'], ' ', $titre) ?? '';
+    return implode(' ', array_slice(explode(' ', trim($t)), 0, 8));
+}
+
+/** Pose une photo sur une note. Renvoie vrai si elle est posée, faux si rien ne convient, null si la limite est atteinte. */
+function illustrer_note(array $n): ?bool
+{
+    $mots = mots_du_titre($n['titre']);
+    $actuelle = str_starts_with((string) $n['v_source'], 'auto ') ? substr($n['v_source'], 5) : '';
+    $photos = [];
+    $courts = implode(' ', array_slice(array_values(array_filter(explode(' ', $mots), fn ($m) => mb_strlen($m) > 2)), 0, 2));
+    foreach (array_unique(array_filter([$mots, $courts])) as $essai) {
+        $photos = pexels($essai);
+        if ($photos === null) {
+            return null;
+        }
+        if ($photos) {
+            break;
+        }
+    }
+    // « Autre proposition » reprend la liste après la photo actuelle.
+    $rang = array_search($actuelle, array_map(fn ($p) => (string) $p['id'], $photos), true);
+    if ($rang !== false) {
+        $photos = array_merge(array_slice($photos, $rang + 1), array_slice($photos, 0, $rang));
+    }
+    $prises = array_flip(requete("SELECT source FROM fil_vignettes WHERE source LIKE 'auto %'")->fetchAll(PDO::FETCH_COLUMN));
+    $libres = array_filter($photos, fn ($p) => !isset($prises['auto ' . $p['id']]));
+    foreach (array_slice($libres ?: $photos, 0, 3) as $p) {
+        $r = telecharger([['url' => (string) ($p['src']['large'] ?? '')]])[0];
+        $image = $r['erreur'] === '' ? reduire_image($r['corps'], 800) : '';
+        if ($image !== '' && @file_put_contents(DOSSIER_VIGNETTES . "/{$n['id']}.jpg", $image, LOCK_EX)) {
+            noter_illustration($n, 'auto ' . (int) $p['id']);
+            return true;
+        }
+    }
+    if ($actuelle === '') {
+        noter_illustration($n, SANS_IMAGE);
+    }
+    return false;
+}
+
+function noter_illustration(array $n, string $source): void
+{
+    requete('DELETE FROM fil_vignettes WHERE id = ?', [$n['id']]);
+    requete('INSERT INTO fil_vignettes (id, modifie, verifie, source) VALUES (?, ?, ?, ?)', [$n['id'], (int) ($n['v_modifie'] ?? $n['modifie']), (int) ($n['v_verifie'] ?? time()), $source]);
+}
+
+/** Notes sans image pour les tags demandés, les plus récentes d'abord. */
+function notes_sans_image(array $tags): array
+{
+    $tags = array_values(array_intersect(array_keys(NOTION_TAGS), array_filter($tags, 'is_string')));
+    if (!$tags) {
+        return [];
+    }
+    $lignes = requete(SELECT_NOTES . ' WHERE n.tag IN (' . implode(',', array_fill(0, count($tags), '?')) . ') ORDER BY n.cree DESC', $tags)->fetchAll();
+    return array_values(array_filter($lignes, fn ($n) => adresse_vignette($n) === '' && $n['v_source'] !== SANS_IMAGE));
+}
+
+/** Traite quelques notes : d'abord leur propre image dans Notion, sinon une photo d'illustration. */
+function illustrer_notes(array $tags): array
+{
+    $verrou = fopen(DOSSIER_DATA . '/illustrer.lock', 'c');
+    if (!$verrou || !flock($verrou, LOCK_EX | LOCK_NB)) {
+        return ['occupe' => true, 'limite' => false, 'posees' => 0, 'restantes' => count(notes_sans_image($tags))];
+    }
+    $lot = array_slice(notes_sans_image($tags), 0, 4);
+    preparer_vignettes(array_column($lot, 'id'));
+    $posees = 0;
+    $limite = false;
+    foreach ($lot as $n) {
+        $n = requete(SELECT_NOTES . ' WHERE n.id = ?', [$n['id']])->fetch();
+        if (!$n || adresse_vignette($n) !== '') {
+            $posees += $n ? 1 : 0;
+            continue;
+        }
+        $r = illustrer_note($n);
+        if ($r === null) {
+            $limite = true;
+            break;
+        }
+        $posees += $r ? 1 : 0;
+    }
+    flock($verrou, LOCK_UN);
+    return ['occupe' => false, 'limite' => $limite, 'posees' => $posees, 'restantes' => count(notes_sans_image($tags))];
+}
+
+/** Lancement depuis les réglages ; la tâche planifiée prend la suite si la page est fermée. */
+function lancer_illustration(array $d): array
+{
+    if (lire_reglage('pexels_cle') === '') {
+        throw new ErreurUtilisateur('Enregistrez d\'abord votre clé Pexels.');
+    }
+    $tags = array_values(array_intersect(array_keys(NOTION_TAGS), is_array($d['tags'] ?? null) ? $d['tags'] : []));
+    if (!$tags) {
+        throw new ErreurUtilisateur('Choisissez au moins un tag.');
+    }
+    $suite = !empty($d['suite']);
+    ecrire_reglage('notion_illustrer', json_encode($tags));
+    ecrire_reglage('notion_illustrer_suite', $suite ? '1' : '');
+    $r = illustrer_notes($tags);
+    if (!$r['restantes'] && !$suite) {
+        ecrire_reglage('notion_illustrer', '[]');
+    }
+    return $r;
+}
+
+function etat_illustration(): array
+{
+    $tags = [];
+    foreach (NOTION_TAGS as $id => [$nom]) {
+        $tags[] = ['id' => $id, 'nom' => $nom, 'nombre' => count(notes_sans_image([$id]))];
+    }
+    $actifs = json_decode(lire_reglage('notion_illustrer', '[]'), true) ?: [];
+    return [
+        'cle' => lire_reglage('pexels_cle') !== '', 'tags' => $tags, 'actifs' => $actifs, 'suite' => lire_reglage('notion_illustrer_suite') === '1',
+        'posees' => (int) requete("SELECT COUNT(*) FROM fil_vignettes WHERE source LIKE 'auto %'")->fetchColumn(),
+    ];
+}
+
+/** Sur une seule note : autre proposition, ou retrait. Une note retirée n'est plus remplie automatiquement. */
+function changer_illustration(array $d): array
+{
+    $n = note_requise($d['id'] ?? null);
+    if (!str_starts_with((string) $n['v_source'], 'auto ')) {
+        throw new ErreurUtilisateur('Cette image vient de Notion.');
+    }
+    if (!empty($d['retirer'])) {
+        @unlink(DOSSIER_VIGNETTES . "/{$n['id']}.jpg");
+        noter_illustration($n, SANS_IMAGE);
+    } else {
+        $r = illustrer_note($n);
+        if (!$r) {
+            throw new ErreurUtilisateur($r === null ? 'La limite horaire de Pexels est atteinte. Réessayez dans une heure.' : 'Aucune autre photo trouvée.');
+        }
+    }
+    return note_publique(note_requise($n['id']));
+}
+
+function retirer_illustrations(): void
+{
+    foreach (requete("SELECT id FROM fil_vignettes WHERE source LIKE 'auto %'")->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        @unlink(DOSSIER_VIGNETTES . "/$id.jpg");
+    }
+    requete("UPDATE fil_vignettes SET source = '' WHERE source LIKE 'auto %' OR source = ?", [SANS_IMAGE]);
+    ecrire_reglage('notion_illustrer', '[]');
 }
 
 function envoyer_vignette(mixed $id): never
@@ -569,6 +756,20 @@ function entretenir_notes(int $secondes): void
                 break;
             }
             preparer_vignettes($lot);
+        }
+        // Suite d'un remplissage lancé depuis les réglages.
+        $tags = json_decode(lire_reglage('notion_illustrer', '[]'), true) ?: [];
+        while ($tags && time() < $fin) {
+            $r = illustrer_notes($tags);
+            if ($r['occupe'] || $r['limite']) {
+                break;
+            }
+            if (!$r['restantes']) {
+                $tags = [];
+                if (!lire_reglage('notion_illustrer_suite')) {
+                    ecrire_reglage('notion_illustrer', '[]');
+                }
+            }
         }
     } catch (ErreurUtilisateur $x) {
         error_log('Mon fil, notes : ' . $x->getMessage());

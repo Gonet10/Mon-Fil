@@ -126,6 +126,11 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .tuile.note { flex-direction: column; }
 .poser { position: absolute; top: 8px; right: 8px; min-height: 44px; padding: 0 14px 0 10px; border: 0; border-radius: 22px; display: flex; align-items: center; gap: 6px; background: rgba(0, 0, 0, .55); color: #FFFFFF; font-size: 15px; font-weight: 700; }
 .poser:hover { background: rgba(0, 0, 0, .75); }
+.remplissage { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 16px 0; padding: 16px 0; border: solid var(--trait); border-width: 1px 0; }
+.remplissage p { margin: 0; }
+.remplissage h3 { margin: 0; font-size: 18px; }
+.remplissage .case { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 36px; }
+.remplissage .case input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
 .poser.rond { width: 44px; padding: 0; justify-content: center; }
 .note .vignette { position: relative; }
 .cadre { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--teinte); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }

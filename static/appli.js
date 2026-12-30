@@ -423,7 +423,7 @@
         el('section', { classe: 'panneau' },
           el('h2', {}, 'Notes Notion'),
           etat.notion
-            ? [el('p', {}, `Connecté à « ${etat.notion} ».`), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter Notion ? Vos pages restent dans Notion, seule la section Notes sera vidée ici.')) { notes.effacer(); agir('notion_deconnecter', {}); } } }, 'Déconnecter Notion'))]
+            ? [el('p', {}, `Connecté à « ${etat.notion} ».`), notes.remplissage(), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter Notion ? Vos pages restent dans Notion, seule la section Notes sera vidée ici.')) { notes.effacer(); agir('notion_deconnecter', {}); } } }, 'Déconnecter Notion'))]
             : [el('p', {}, 'Affichez et gérez ici vos pages Notion, classées par tag.'), el('div', {}, el('button', { classe: 'principal', type: 'button', onclick: () => { location.hash = 'notes'; } }, 'Connecter Notion'))]),
         formulaire('Mot de passe', [
           champ('Mot de passe actuel', { type: 'password', name: 'ancien', required: true, autocomplete: 'current-password' }),
@@ -503,7 +503,7 @@
         for (const t of lot) {
           t.note.chercher = false;
           const v = images[t.note.id];
-          if (v) montrerImage(t, v.image, v.cadre);
+          if (v) { t.note.auto = v.auto; montrerImage(t, v.image, v.cadre); }
           else montrerImage(t, t.note.image);
         }
       } catch { /* les tuiles gardent leur symbole */ }
@@ -528,7 +528,7 @@
 
     /** Ajoute une image à la note, puis propose aussitôt de la recadrer. */
     function remplacer(t) {
-      choisirImage(t.note, (nouvelle) => { montrerImage(t, nouvelle, null); if (nouvelle) recadrer(t); });
+      choisirImage(t.note, (nouvelle) => { t.note.auto = ''; montrerImage(t, nouvelle, null); if (nouvelle) recadrer(t); });
     }
 
     /** Fenêtre de recadrage : on déplace l'image dans le cadre, on zoome au curseur, à la molette ou à deux doigts. */
@@ -577,6 +577,17 @@
         else if (e.key === '+' || e.key === '-') { c.zoom *= e.key === '+' ? 1.1 : 1 / 1.1; peindreCadre(); } else return;
         e.preventDefault();
       });
+      const illustration = async (e, envoi) => {
+        e.target.disabled = true;
+        erreur.hidden = true;
+        try {
+          const r = await api('note_illustration', {}, { id: n.id, ...envoi });
+          fenetre.close();
+          n.auto = r.auto;
+          montrerImage(t, r.image, r.cadre);
+          if (r.image) recadrer(t); else avis('Image retirée.');
+        } catch (x) { erreur.textContent = x.message; erreur.hidden = false; e.target.disabled = false; }
+      };
       const form = el('form', { onsubmit: async (e) => {
         e.preventDefault();
         valider.disabled = true;
@@ -588,13 +599,17 @@
           montrerImage(t, r.image, r.cadre);
         } catch (x) { erreur.textContent = x.message; erreur.hidden = false; valider.disabled = false; }
       } },
-        el('p', { classe: 'discret' }, "Déplacez l'image dans le cadre. La photo d'origine reste entière dans Notion."),
+        n.auto
+          ? el('p', { classe: 'discret' }, "Photo d'illustration choisie automatiquement, visible seulement ici. ", el('a', { href: n.auto, target: '_blank', rel: 'noopener noreferrer' }, 'Photo fournie par Pexels'))
+          : el('p', { classe: 'discret' }, "Déplacez l'image dans le cadre. La photo d'origine reste entière dans Notion."),
         cadre,
         el('label', { classe: 'zoom' }, 'Zoom', zoom),
         el('div', { classe: 'choix' },
           el('button', { classe: 'secondaire', type: 'button', onclick: () => { c = { x: 0.5, y: 0.5, zoom: min }; peindreCadre(); } }, 'Image entière'),
           el('button', { classe: 'secondaire', type: 'button', onclick: () => { c = { x: 0.5, y: 0.5, zoom: 1 }; peindreCadre(); } }, 'Recentrer'),
-          el('button', { classe: 'secondaire', type: 'button', onclick: () => { fenetre.close(); remplacer(t); } }, "Changer l'image")),
+          n.auto ? el('button', { classe: 'secondaire', type: 'button', onclick: (e) => illustration(e, {}) }, 'Autre proposition') : null,
+          el('button', { classe: 'secondaire', type: 'button', onclick: () => { fenetre.close(); remplacer(t); } }, n.auto ? 'Mettre ma photo' : "Changer l'image"),
+          n.auto ? el('button', { classe: 'secondaire', type: 'button', onclick: (e) => illustration(e, { retirer: 1 }) }, 'Retirer') : null),
         erreur, valider);
       const fenetre = dialogue('Recadrer la vignette', form);
     }
@@ -903,7 +918,75 @@
       scrollTo(0, 0);
     }
 
-    return { ecran, lire, quitter() { vue = null; }, effacer() { liste = []; infos = null; } };
+    /** Encart des réglages : remplir les vignettes manquantes avec des photos d'illustration. */
+    function remplissage() {
+      const boite = el('div', { classe: 'remplissage' }, el('p', { classe: 'discret' }, 'Recherche des vignettes manquantes…'));
+      let enCours = false;
+
+      async function peindreBoite(message = '') {
+        let d;
+        try { d = await api('illustration'); } catch (x) { boite.replaceChildren(el('p', { classe: 'alerte' }, x.message)); return; }
+        const titre = el('h3', {}, 'Vignettes manquantes');
+        if (!d.cle) {
+          const cle = el('input', { type: 'password', required: true, autocomplete: 'off', spellcheck: 'false' });
+          const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
+          const b = el('button', { classe: 'secondaire' }, 'Enregistrer la clé');
+          boite.replaceChildren(titre,
+            el('p', {}, 'Mon fil peut illustrer vos notes sans image avec des photos de Pexels, une banque de photos gratuite. Créez un compte puis demandez une clé sur ', el('a', { href: 'https://www.pexels.com/fr-fr/api/', target: '_blank', rel: 'noopener noreferrer' }, 'la page Pexels'), ', et collez-la ici.'),
+            el('form', { onsubmit: async (e) => {
+              e.preventDefault();
+              b.disabled = true;
+              erreur.hidden = true;
+              try { await api('pexels_cle', {}, { cle: cle.value }); peindreBoite(); } catch (x) { erreur.textContent = x.message; erreur.hidden = false; b.disabled = false; }
+            } }, el('label', {}, 'Clé Pexels', cle), erreur, b));
+          return;
+        }
+        const coches = d.tags.map((t) => el('label', { classe: 'case' }, el('input', { type: 'checkbox', value: t.id, checked: d.actifs.length ? d.actifs.includes(t.id) : true }), `${t.nom} : ${t.nombre} sans image`));
+        const suite = el('input', { type: 'checkbox', checked: d.suite });
+        const etatTexte = el('p', { classe: 'discret', role: 'status' }, message || (d.actifs.length && d.tags.some((t) => d.actifs.includes(t.id) && t.nombre) ? 'Remplissage en cours : la relève automatique continue.' : ''));
+        const choisis = () => coches.map((c) => c.firstChild).filter((c) => c.checked).map((c) => c.value);
+        const lancer = el('button', { classe: 'principal', type: 'button', onclick: async () => {
+          enCours = true;
+          boite.querySelectorAll('input').forEach((c) => { c.disabled = true; });
+          lancer.hidden = true;
+          arreter.hidden = false;
+          etatTexte.textContent = 'Recherche des images…';
+          const tags = choisis();
+          let posees = 0;
+          let fin = '';
+          while (enCours && boite.isConnected) {
+            let r;
+            try { r = await api('illustrer', {}, { tags, suite: suite.checked ? 1 : 0 }); } catch (x) { fin = x.message; break; }
+            posees += r.posees;
+            liste = [];
+            etatTexte.textContent = `${posees} images ajoutées, ${r.restantes} notes à voir.`;
+            if (r.limite) { fin = `${posees} images ajoutées. La limite horaire de Pexels est atteinte : la relève automatique continuera pour les ${r.restantes} notes restantes.`; break; }
+            if (!r.restantes) { fin = `Terminé : ${posees} images ajoutées.`; break; }
+            if (r.occupe) await new Promise((ok) => setTimeout(ok, 5000));
+          }
+          if (!enCours) { try { await api('illustrer_arreter', {}, {}); } catch { /* sans gravité */ } fin = `Arrêté : ${posees} images ajoutées.`; }
+          enCours = false;
+          if (boite.isConnected) peindreBoite(fin);
+        } }, 'Remplir les vignettes manquantes');
+        const arreter = el('button', { classe: 'secondaire', type: 'button', hidden: true, onclick: () => { enCours = false; arreter.disabled = true; } }, 'Arrêter');
+        boite.replaceChildren(titre,
+          el('p', {}, "Mon fil cherche d'abord une image dans la page Notion. S'il n'y en a pas, il choisit une photo Pexels d'après le titre. Ces photos restent ici : vos pages Notion ne sont pas modifiées."),
+          ...coches,
+          el('label', { classe: 'case' }, suite, 'Faire de même pour mes prochaines notes'),
+          etatTexte,
+          el('div', { classe: 'choix' }, lancer, arreter,
+            d.posees ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+              if (!confirm(`Retirer les ${d.posees} photos d'illustration ? Vos propres images ne sont pas touchées.`)) return;
+              enCours = false;
+              try { await api('illustrations_retirer', {}, {}); liste = []; peindreBoite("Photos d'illustration retirées."); } catch (x) { avis(x.message); }
+            } }, `Retirer les ${d.posees} photos`) : null),
+          el('p', { classe: 'discret' }, 'Le titre des notes est envoyé à Pexels pour la recherche. ', el('a', { href: 'https://www.pexels.com', target: '_blank', rel: 'noopener noreferrer' }, 'Photos fournies par Pexels')));
+      }
+      peindreBoite();
+      return boite;
+    }
+
+    return { ecran, lire, remplissage, quitter() { vue = null; }, effacer() { liste = []; infos = null; } };
   })();
 
   // --- Navigation ------------------------------------------------------

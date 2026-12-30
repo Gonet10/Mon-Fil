@@ -126,6 +126,8 @@ try {
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
             case 'notes':
                 repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
+            case 'illustration':
+                repondre(etat_illustration());
             case 'vignette':
                 envoyer_vignette($_GET['id'] ?? null);
             case 'note':
@@ -228,6 +230,19 @@ try {
             repondre(['images' => (object) preparer_vignettes(array_slice(is_array($d['ids'] ?? null) ? $d['ids'] : [], 0, 6))]);
         case 'note_cadrer':
             repondre(cadrer_note($d));
+        case 'pexels_cle':
+            connecter_pexels($d);
+            repondre([]);
+        case 'illustrer':
+            repondre(lancer_illustration($d));
+        case 'illustrer_arreter':
+            ecrire_reglage('notion_illustrer', '[]');
+            repondre([]);
+        case 'illustrations_retirer':
+            retirer_illustrations();
+            repondre([]);
+        case 'note_illustration':
+            repondre(changer_illustration($d));
         case 'note_image':
             repondre(['image' => ajouter_image($d)]);
         case 'note_creer':
