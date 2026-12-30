@@ -834,10 +834,17 @@
     afficher();
   });
 
+  let versionOuverte = null;
+
   async function verifier() {
     if (document.hidden || releveEnCours) return;
     try {
       const d = await api('etat');
+      if (d.version !== versionOuverte && location.hash !== '#reglages' && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('textarea, input[type=password]')].some((t) => t.value.trim())) {
+        // Le site a été mis à jour : la page se recharge, sauf si une saisie est en cours.
+        location.reload();
+        return;
+      }
       if (d.perime) await relever(false);
       else if (d.derniere > etat.derniere) {
         // La tâche planifiée est passée entre-temps.
@@ -853,6 +860,7 @@
   changerTaille(0);
   api('etat').then((d) => {
     etat = d;
+    versionOuverte = d.version;
     if (d.perime) releveEnCours = true;
     afficher();
     if (d.perime) { releveEnCours = false; relever(false); }
