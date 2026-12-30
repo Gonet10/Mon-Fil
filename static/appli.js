@@ -462,6 +462,38 @@
       return boite;
     }
 
+    // Les images placées dans Notion sont demandées par petits groupes, quand leur tuile approche de l'écran.
+    let attente = [];
+    let demandes = 0;
+    const guetteur = new IntersectionObserver((vues) => {
+      for (const v of vues) {
+        if (!v.isIntersecting) continue;
+        guetteur.unobserve(v.target);
+        attente.push(v.target);
+      }
+      demander();
+    }, { rootMargin: '300px' });
+
+    async function demander() {
+      attente = attente.filter((t) => t.isConnected);
+      if (demandes >= 2 || !attente.length) return;
+      const lot = attente.splice(0, 4);
+      demandes++;
+      demander();
+      try {
+        const { images } = await api('notes_vignettes', {}, { ids: lot.map((t) => t.note.id) });
+        for (const t of lot) {
+          t.note.chercher = false;
+          const image = images[t.note.id] ?? t.note.image;
+          if (image === t.note.image) continue;
+          t.note.image = image;
+          t.querySelector('.vignette').replaceWith(illustration(t.note));
+        }
+      } catch { /* les tuiles gardent leur symbole */ }
+      demandes--;
+      demander();
+    }
+
     function tuileNote(n) {
       const t = el('article', { classe: 'tuile note', teinte: n.couleur },
         el('a', { href: '#note/' + n.id },
@@ -486,6 +518,8 @@
         } }, el('option', { value: '' }, 'Classer dans…'), infos.tags.map((x) => el('option', { value: x.id }, x.nom)));
         t.append(el('div', { classe: 'classer' }, s));
       }
+      t.note = n;
+      if (n.chercher) guetteur.observe(t);
       return t;
     }
 

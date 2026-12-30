@@ -7,10 +7,13 @@ if (isset($_SERVER['REMOTE_ADDR'])) {
 }
 require __DIR__ . '/inc/base.php';
 require __DIR__ . '/inc/flux.php';
+require __DIR__ . '/inc/notion.php';
 if (!config()) {
     exit("Le site n'est pas encore installé.\n");
 }
+mettre_base_a_jour();
 ecrire_reglage('tache', (string) time());
 if (est_perime() || in_array('--force', $argv ?? [], true)) {
     actualiser();
 }
+entretenir_notes(240);

@@ -74,6 +74,7 @@ function telecharger(array $demandes): array
             }
             $corps[$cle] = '';
             $entetes[$cle] = [];
+            $max = $d['max'] ?? TAILLE_MAX;
             $c = curl_init($d['url']);
             $envoi = ['Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, text/html;q=0.8, */*;q=0.5', 'Accept-Language: fr'];
             if (!empty($d['etag'])) {
@@ -97,9 +98,9 @@ function telecharger(array $demandes): array
                     }
                     return strlen($ligne);
                 },
-                CURLOPT_WRITEFUNCTION => function ($c, string $bout) use (&$corps, $cle): int {
+                CURLOPT_WRITEFUNCTION => function ($c, string $bout) use (&$corps, $cle, $max): int {
                     $corps[$cle] .= $bout;
-                    return strlen($corps[$cle]) > TAILLE_MAX ? 0 : strlen($bout);
+                    return strlen($corps[$cle]) > $max ? 0 : strlen($bout);
                 },
             ]);
             curl_multi_add_handle($multi, $c);

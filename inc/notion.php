@@ -5,6 +5,7 @@ declare(strict_types=1);
 
 const NOTION_VERSION = '2026-03-11';
 const NOTES_PAR_PAGE = 40;
+const DOSSIER_VIGNETTES = DOSSIER_DATA . '/vignettes';
 /** Tags affichés : nom dans Notion => [nom affiché, couleur, symbole]. */
 const NOTION_TAGS = [
     'Bricolage' => ['Bricolage', '#A3480B', '⚒️'],
@@ -152,7 +153,11 @@ function enregistrer_note(array $p, array $base): void
     foreach ($base['liens'] as $nom) {
         $liens[] = (string) ($props[$nom]['url'] ?? '');
     }
-    $image = ($p['cover']['type'] ?? '') === 'external' ? image_sure($p['cover']['external']['url'], 'https://www.notion.so/') : '';
+    $image = match ($p['cover']['type'] ?? '') {
+        'external' => image_sure($p['cover']['external']['url'], 'https://www.notion.so/'),
+        'file' => 'couverture', // adresse temporaire : une copie est gardée dans data/vignettes
+        default => '',
+    };
     foreach ($liens as $l) {
         $image = $image ?: image_video($l);
     }
@@ -206,6 +211,13 @@ function synchroniser_notes(bool $complete): void
                 requete('DELETE FROM fil_notes WHERE id = ?', [$id]);
             }
         }
+        requete('DELETE FROM fil_vignettes WHERE id NOT IN (SELECT id FROM fil_notes)');
+        $gardees = array_flip(requete('SELECT id FROM fil_vignettes')->fetchAll(PDO::FETCH_COLUMN));
+        foreach (glob(DOSSIER_VIGNETTES . '/*.jpg') ?: [] as $f) {
+            if (!isset($gardees[basename($f, '.jpg')])) {
+                @unlink($f);
+            }
+        }
         ecrire_reglage('notion_complete', (string) $debut);
     }
     ecrire_reglage('notion_derniere', (string) $debut);
@@ -218,7 +230,7 @@ function note_publique(array $n): array
     [$nom, $couleur, $symbole] = NOTION_TAGS[$n['tag']] ?? [$n['tag'] ?: 'À classer', '#53636F', '📄'];
     return [
         'id' => $n['id'], 'titre' => $n['titre'], 'tag' => $n['tag'], 'tagNom' => $nom, 'couleur' => $couleur,
-        'icone' => $n['icone'] ?: $symbole, 'image' => $n['image'], 'liens' => $liens,
+        'icone' => $n['icone'] ?: $symbole, 'image' => adresse_vignette($n), 'chercher' => vignette_a_chercher($n), 'liens' => $liens,
         'sites' => implode(', ', array_unique(array_map('nom_site', $liens))),
         'cree' => (int) $n['cree'], 'modifie' => (int) $n['modifie'],
         'notion' => 'https://www.notion.so/' . str_replace('-', '', $n['id']),
@@ -249,7 +261,7 @@ function lister_notes(string $filtre, string $q, int $page): array
         $ou[] = "recherche LIKE ? ESCAPE '!'";
         $v[] = '%' . strtr($mot, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
     }
-    $lignes = requete('SELECT * FROM fil_notes WHERE ' . implode(' AND ', $ou) . ' ORDER BY cree DESC, id LIMIT ' . (NOTES_PAR_PAGE + 1) . ' OFFSET ' . $page * NOTES_PAR_PAGE, $v)->fetchAll();
+    $lignes = requete(SELECT_NOTES . ' WHERE ' . implode(' AND ', $ou) . ' ORDER BY n.cree DESC, n.id LIMIT ' . (NOTES_PAR_PAGE + 1) . ' OFFSET ' . $page * NOTES_PAR_PAGE, $v)->fetchAll();
     $nombres = requete('SELECT tag, COUNT(*) FROM fil_notes GROUP BY tag')->fetchAll(PDO::FETCH_KEY_PAIR);
     $tags = [];
     foreach (NOTION_TAGS as $id => [$nom, $couleur]) {
@@ -265,7 +277,224 @@ function lister_notes(string $filtre, string $q, int $page): array
 
 function note_requise(mixed $id): array
 {
-    return requete('SELECT * FROM fil_notes WHERE id = ?', [notion_id($id)])->fetch() ?: throw new ErreurUtilisateur('Cette note n\'est plus dans votre base.');
+    return requete(SELECT_NOTES . ' WHERE n.id = ?', [notion_id($id)])->fetch() ?: throw new ErreurUtilisateur('Cette note n\'est plus dans votre base.');
+}
+
+// --- Vignettes ---------------------------------------------------------
+// Les photos placées dans Notion ont des adresses qui expirent : on en garde une copie réduite.
+
+const SELECT_NOTES = 'SELECT n.*, v.source AS v_source, v.modifie AS v_modifie, v.verifie AS v_verifie FROM fil_notes n LEFT JOIN fil_vignettes v ON v.id = n.id';
+
+function adresse_vignette(array $n): string
+{
+    if (str_starts_with($n['image'], 'https://') && !str_starts_with($n['image'], 'https://i.ytimg.com/')) {
+        return $n['image'];
+    }
+    if (!empty($n['v_source'])) {
+        return 'api.php?a=vignette&id=' . $n['id'] . '&v=' . hash('crc32b', $n['v_source']);
+    }
+    return $n['image'] === 'couverture' ? '' : $n['image'];
+}
+
+/** Vrai si la page a changé depuis la dernière recherche d'image, ou si celle-ci a échoué il y a plus d'une heure. */
+function vignette_a_chercher(array $n): bool
+{
+    if (str_starts_with($n['image'], 'https://') && !str_starts_with($n['image'], 'https://i.ytimg.com/')) {
+        return false;
+    }
+    if (!isset($n['v_modifie'])) {
+        return true;
+    }
+    if ((int) $n['v_modifie'] === -1) {
+        return time() - $n['v_verifie'] > 3600;
+    }
+    // Notion arrondit l'heure de modification à la minute : on revérifie une fois ce délai passé.
+    return (int) $n['v_modifie'] !== (int) $n['modifie'] || ($n['v_verifie'] < $n['modifie'] + 120 && time() > $n['modifie'] + 120);
+}
+
+/** Première image d'une page : [identifiant, adresse], ou null. À défaut, une vidéo YouTube ou un site cité. */
+function chercher_image(array $n): ?array
+{
+    if ($n['image'] === 'couverture') {
+        $url = (string) (notion('GET', '/pages/' . $n['id'])['cover']['file']['url'] ?? '');
+        if ($url !== '') {
+            return ['couverture ' . hash('crc32b', (string) parse_url($url, PHP_URL_PATH)), $url];
+        }
+    }
+    $liens = [];
+    $file = [$n['id']];
+    for ($demandes = 0; $file && $demandes < 5; $demandes++) {
+        $interieur = [];
+        foreach (notion('GET', '/blocks/' . array_shift($file) . '/children?page_size=100')['results'] as $b) {
+            $d = $b[$b['type']] ?? [];
+            if ($b['type'] === 'image') {
+                $url = (string) ($d['file']['url'] ?? $d['external']['url'] ?? '');
+                if ($url !== '') {
+                    return [$b['id'] . ' ' . hash('crc32b', (string) parse_url($url, PHP_URL_PATH)), $url];
+                }
+            }
+            $liens[] = (string) ($d['url'] ?? $d['external']['url'] ?? '');
+            if (!empty($b['has_children']) && in_array($b['type'], ['column_list', 'column', 'callout', 'toggle', 'synced_block', 'quote', 'paragraph'], true)) {
+                $interieur[] = $b['id'];
+            }
+        }
+        $file = array_merge($interieur, $file);
+    }
+    $liens = array_values(array_unique(array_filter(array_merge($liens, json_decode($n['liens'], true) ?: []), fn ($l) => preg_match('~^https?://~i', $l))));
+    foreach ($liens as $l) {
+        if ($video = image_video($l)) {
+            return ['lien ' . hash('crc32b', $video), $video];
+        }
+    }
+    foreach ($liens as $l) {
+        // Instagram, Facebook et TikTok ne donnent pas leurs images sans connexion.
+        if (preg_match('~(^|\.)(instagram|facebook|tiktok|notion)\.(com|so)$|(^|\.)fb\.watch$~', (string) parse_url(strtolower($l), PHP_URL_HOST))) {
+            continue;
+        }
+        $page = telecharger([['url' => $l]])[0];
+        foreach (['og:image', 'twitter:image'] as $nom) {
+            if ($page['erreur'] === '' && preg_match('~<meta\b[^>]*\b(?:property|name)=["\']' . $nom . '["\'][^>]*>~i', $page['corps'], $m) && preg_match('~\bcontent=(["\'])(.*?)\1~is', $m[0], $c)) {
+                $url = image_sure(html_entity_decode(trim($c[2]), ENT_QUOTES | ENT_HTML5), $page['url']);
+                if ($url !== '') {
+                    return ['lien ' . hash('crc32b', $url), $url];
+                }
+            }
+        }
+        break;
+    }
+    return null;
+}
+
+/** Réduit une image à 640 points de large. Renvoie une chaîne vide si elle est illisible. */
+function reduire_image(string $corps): string
+{
+    $t = @getimagesizefromstring($corps);
+    if (!$t || $t[0] < 1 || $t[1] < 1 || $t[0] * $t[1] > 50000000) {
+        return '';
+    }
+    if (!function_exists('imagecreatefromstring')) {
+        return in_array($t[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP, IMAGETYPE_GIF], true) ? $corps : '';
+    }
+    @ini_set('memory_limit', '512M');
+    $i = @imagecreatefromstring($corps);
+    if (!$i) {
+        return '';
+    }
+    $ratio = min(1, 640 / $t[0]);
+    $l = max(1, (int) round($t[0] * $ratio));
+    $h = max(1, (int) round($t[1] * $ratio));
+    $r = imagecreatetruecolor($l, $h);
+    imagefill($r, 0, 0, imagecolorallocate($r, 255, 255, 255));
+    imagecopyresampled($r, $i, 0, 0, 0, 0, $l, $h, $t[0], $t[1]);
+    if ($t[2] === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+        $flux = fopen('php://temp', 'r+b');
+        fwrite($flux, $corps);
+        rewind($flux);
+        $angle = [3 => 180, 6 => 270, 8 => 90][@exif_read_data($flux)['Orientation'] ?? 0] ?? 0;
+        if ($angle) {
+            $r = imagerotate($r, $angle, 0);
+        }
+    }
+    ob_start();
+    imagejpeg($r, null, 80);
+    return (string) ob_get_clean();
+}
+
+/** Cherche et enregistre l'image de plusieurs notes ; renvoie identifiant => adresse. */
+function preparer_vignettes(array $ids): array
+{
+    if (!is_dir(DOSSIER_VIGNETTES)) {
+        @mkdir(DOSSIER_VIGNETTES, 0755);
+    }
+    @set_time_limit(180);
+    $notes = [];
+    $aCharger = [];
+    $noter = function (array $n, int $modifie, string $source): void {
+        requete('DELETE FROM fil_vignettes WHERE id = ?', [$n['id']]);
+        requete('INSERT INTO fil_vignettes (id, modifie, verifie, source) VALUES (?, ?, ?, ?)', [$n['id'], $modifie, time(), $source]);
+    };
+    foreach ($ids as $id) {
+        $n = requete(SELECT_NOTES . ' WHERE n.id = ?', [notion_id($id)])->fetch();
+        if (!$n) {
+            continue;
+        }
+        $notes[$n['id']] = $n;
+        if (!vignette_a_chercher($n)) {
+            continue;
+        }
+        try {
+            $trouvee = chercher_image($n);
+        } catch (ErreurUtilisateur) {
+            $noter($n, -1, (string) $n['v_source']);
+            continue;
+        }
+        $fichier = DOSSIER_VIGNETTES . "/{$n['id']}.jpg";
+        if (!$trouvee) {
+            @unlink($fichier);
+            $noter($n, (int) $n['modifie'], '');
+        } elseif ($trouvee[0] === $n['v_source'] && is_file($fichier)) {
+            $noter($n, (int) $n['modifie'], $trouvee[0]);
+        } else {
+            $aCharger[$n['id']] = ['url' => $trouvee[1], 'max' => 25 * 1024 * 1024, 'source' => $trouvee[0]];
+        }
+    }
+    foreach ($aCharger ? telecharger($aCharger) : [] as $id => $r) {
+        $n = $notes[$id];
+        $image = $r['erreur'] === '' ? reduire_image($r['corps']) : '';
+        $temporaire = DOSSIER_VIGNETTES . "/$id." . bin2hex(random_bytes(4)) . '.tmp';
+        if ($image !== '' && @file_put_contents($temporaire, $image) && @rename($temporaire, DOSSIER_VIGNETTES . "/$id.jpg")) {
+            $noter($n, (int) $n['modifie'], $aCharger[$id]['source']);
+        } elseif ($r['erreur'] !== '') {
+            $noter($n, -1, (string) $n['v_source']);
+        } else {
+            $noter($n, (int) $n['modifie'], '');
+        }
+    }
+    $adresses = [];
+    foreach ($notes as $id => $n) {
+        $adresses[$id] = adresse_vignette(requete(SELECT_NOTES . ' WHERE n.id = ?', [$id])->fetch() ?: $n);
+    }
+    return $adresses;
+}
+
+function envoyer_vignette(mixed $id): never
+{
+    $f = DOSSIER_VIGNETTES . '/' . notion_id($id) . '.jpg';
+    $type = is_file($f) ? (@getimagesize($f)['mime'] ?? '') : '';
+    if ($type === '') {
+        http_response_code(404);
+        exit;
+    }
+    header('Content-Type: ' . $type);
+    header('Content-Length: ' . filesize($f));
+    header('Cache-Control: private, max-age=31536000, immutable');
+    readfile($f);
+    exit;
+}
+
+/** Travail de fond de la tâche planifiée : liste à jour, puis vignettes manquantes, tags d'abord. */
+function entretenir_notes(int $secondes): void
+{
+    if (lire_reglage('notion_jeton') === '') {
+        return;
+    }
+    $fin = time() + $secondes;
+    try {
+        synchroniser_notes(false);
+        if (!function_exists('imagecreatefromstring')) {
+            return;
+        }
+        $lignes = requete(SELECT_NOTES . " ORDER BY CASE WHEN n.tag = '' THEN 1 ELSE 0 END, n.cree DESC")->fetchAll();
+        $ids = array_column(array_filter($lignes, 'vignette_a_chercher'), 'id');
+        foreach (array_chunk($ids, 5) as $lot) {
+            if (time() >= $fin) {
+                break;
+            }
+            preparer_vignettes($lot);
+        }
+    } catch (ErreurUtilisateur $x) {
+        error_log('Mon fil, notes : ' . $x->getMessage());
+    }
 }
 
 // --- Affichage d'une page ----------------------------------------------
@@ -562,4 +791,6 @@ function deconnecter_notion(): void
 {
     requete("DELETE FROM fil_reglages WHERE cle LIKE 'notion%'");
     requete('DELETE FROM fil_notes');
+    requete('DELETE FROM fil_vignettes');
+    array_map('unlink', glob(DOSSIER_VIGNETTES . '/*.jpg') ?: []);
 }

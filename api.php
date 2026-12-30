@@ -115,6 +115,7 @@ try {
     if (!est_connecte()) {
         repondre(['erreur' => 'Votre connexion a expiré.', 'connexion' => true], 401);
     }
+    mettre_base_a_jour();
     $action = (string) ($_GET['a'] ?? '');
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -125,6 +126,8 @@ try {
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
             case 'notes':
                 repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
+            case 'vignette':
+                envoyer_vignette($_GET['id'] ?? null);
             case 'note':
                 repondre(lire_note($_GET['id'] ?? null));
             case 'article':
@@ -221,6 +224,8 @@ try {
         case 'notes_synchroniser':
             synchroniser_notes(!empty($d['complete']));
             repondre([]);
+        case 'notes_vignettes':
+            repondre(['images' => (object) preparer_vignettes(array_slice(is_array($d['ids'] ?? null) ? $d['ids'] : [], 0, 6))]);
         case 'note_creer':
             repondre(creer_note($d));
         case 'note_modifier':

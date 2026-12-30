@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.5';
+const VERSION = '1.6';
 const DATE_VERSION = '30 décembre 2026';
 
 const DOSSIER_DATA = __DIR__ . '/../data';
@@ -73,6 +73,7 @@ function creer_tables(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_sources (id $id, theme_id INT NOT NULL, nom VARCHAR(120) NOT NULL, url TEXT NOT NULL, etag VARCHAR(255) NOT NULL DEFAULT '', modifie VARCHAR(100) NOT NULL DEFAULT '', erreur VARCHAR(255) NOT NULL DEFAULT '', derniere INT NOT NULL DEFAULT 0)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_articles (id $id, empreinte CHAR(40) NOT NULL UNIQUE, source_id INT NOT NULL, theme_id INT NOT NULL, source_nom VARCHAR(120) NOT NULL, titre TEXT NOT NULL, resume TEXT NOT NULL, contenu MEDIUMTEXT NOT NULL, recherche TEXT NOT NULL, url TEXT NOT NULL, image TEXT NOT NULL, complet INT NOT NULL DEFAULT 0, publie INT NOT NULL, lu INT NOT NULL DEFAULT 0, favori INT NOT NULL DEFAULT 0)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_notes (id CHAR(36) PRIMARY KEY, titre TEXT NOT NULL, tag VARCHAR(100) NOT NULL, liens TEXT NOT NULL, image TEXT NOT NULL, icone TEXT NOT NULL, recherche TEXT NOT NULL, cree INT NOT NULL, modifie INT NOT NULL)$fin");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS fil_vignettes (id CHAR(36) PRIMARY KEY, modifie INT NOT NULL, verifie INT NOT NULL, source VARCHAR(64) NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_connexions (jeton CHAR(64) PRIMARY KEY, expire INT NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_essais (id $id, ip CHAR(64) NOT NULL, moment INT NOT NULL)$fin");
     // MySQL n'accepte pas IF NOT EXISTS sur un index : on ignore l'erreur s'il existe déjà.
@@ -81,6 +82,15 @@ function creer_tables(PDO $pdo): void
             $pdo->exec("CREATE INDEX fil_i_$nom ON fil_articles ($colonnes)");
         } catch (PDOException) {
         }
+    }
+}
+
+/** Ajoute les tables d'une nouvelle version, même si aucune page n'a encore été ouverte. */
+function mettre_base_a_jour(): void
+{
+    if (lire_reglage('schema') !== VERSION) {
+        creer_tables(bd());
+        ecrire_reglage('schema', VERSION);
     }
 }
 

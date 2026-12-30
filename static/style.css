@@ -124,7 +124,6 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .symbole { font-size: 52px; }
 .vignette .pictogramme { width: 64px; height: 64px; object-fit: contain; background: none; }
 .tuile.note { flex-direction: column; }
-.note .symbole:not(:has(img:not(.pictogramme))) { aspect-ratio: 16 / 6; }
 .classer { padding: 0 16px 16px; }
 .connexion { max-width: 640px; }
 .etapes { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 8px; }
