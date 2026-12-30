@@ -22,6 +22,7 @@ function notion(string $methode, string $chemin, ?array $corps = null, ?string $
     if ($jeton === '') {
         throw new ErreurUtilisateur('Notion n\'est pas connecté.');
     }
+    $fichier = isset($corps['file']); // envoi d'une image
     $base = config()['notion_api'] ?? 'https://api.notion.com/v1';
     for ($essai = 1; ; $essai++) {
         $attente = $essai;
@@ -31,7 +32,7 @@ function notion(string $methode, string $chemin, ?array $corps = null, ?string $
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => 30,
-            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $jeton, 'Notion-Version: ' . NOTION_VERSION, 'Content-Type: application/json'],
+            CURLOPT_HTTPHEADER => array_merge(['Authorization: Bearer ' . $jeton, 'Notion-Version: ' . NOTION_VERSION], $fichier ? [] : ['Content-Type: application/json']),
             CURLOPT_HEADERFUNCTION => function ($c, string $ligne) use (&$attente): int {
                 if (preg_match('~^retry-after:\s*(\d+)~i', $ligne, $m)) {
                     $attente = min(10, max(1, (int) $m[1]));
@@ -40,7 +41,7 @@ function notion(string $methode, string $chemin, ?array $corps = null, ?string $
             },
         ]);
         if ($corps !== null) {
-            curl_setopt($c, CURLOPT_POSTFIELDS, json_encode($corps ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+            curl_setopt($c, CURLOPT_POSTFIELDS, $fichier ? $corps : json_encode($corps ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         }
         $reponse = curl_exec($c);
         $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
@@ -455,6 +456,33 @@ function preparer_vignettes(array $ids): array
         $adresses[$id] = adresse_vignette(requete(SELECT_NOTES . ' WHERE n.id = ?', [$id])->fetch() ?: $n);
     }
     return $adresses;
+}
+
+/** Ajoute une image en tête de la page Notion et s'en sert aussitôt comme vignette. */
+function ajouter_image(array $d): string
+{
+    $n = note_requise($d['id'] ?? null);
+    $image = is_string($d['image'] ?? null) ? base64_decode($d['image'], true) : false;
+    // Le navigateur envoie toujours une image déjà réduite, au format JPEG.
+    if (!$image || strlen($image) > 4500000 || (@getimagesizefromstring($image)[2] ?? 0) !== IMAGETYPE_JPEG) {
+        throw new ErreurUtilisateur('Cette image n\'a pas pu être lue. Essayez avec une autre.');
+    }
+    $envoi = notion('POST', '/file_uploads', ['filename' => 'image.jpg', 'content_type' => 'image/jpeg'])['id'];
+    notion('POST', "/file_uploads/$envoi/send", ['file' => new CURLStringFile($image, 'image.jpg', 'image/jpeg')]);
+    $r = notion('PATCH', "/blocks/{$n['id']}/children", [
+        'children' => [['type' => 'image', 'image' => ['type' => 'file_upload', 'file_upload' => ['id' => $envoi]]]],
+        'position' => ['type' => 'start'],
+    ]);
+    $bloc = $r['results'][0] ?? [];
+    $source = ($bloc['id'] ?? $envoi) . ' ' . hash('crc32b', (string) parse_url($bloc['image']['file']['url'] ?? '', PHP_URL_PATH));
+    if (!is_dir(DOSSIER_VIGNETTES)) {
+        @mkdir(DOSSIER_VIGNETTES, 0755);
+    }
+    if (@file_put_contents(DOSSIER_VIGNETTES . "/{$n['id']}.jpg", reduire_image($image), LOCK_EX)) {
+        requete('DELETE FROM fil_vignettes WHERE id = ?', [$n['id']]);
+        requete('INSERT INTO fil_vignettes (id, modifie, verifie, source) VALUES (?, ?, ?, ?)', [$n['id'], $n['modifie'], time(), $source]);
+    }
+    return adresse_vignette(note_requise($n['id']));
 }
 
 function envoyer_vignette(mixed $id): never

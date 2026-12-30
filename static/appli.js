@@ -10,6 +10,7 @@
     croix: 'M6 6l12 12M18 6L6 18',
     partage: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8',
     plus: 'M12 5v14M5 12h14',
+    photo: 'M4 7h3.500L9 4.500h6L16.500 7H20v12.500H4zM12 9.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 1 0 0-7',
     crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
@@ -484,14 +485,89 @@
         const { images } = await api('notes_vignettes', {}, { ids: lot.map((t) => t.note.id) });
         for (const t of lot) {
           t.note.chercher = false;
-          const image = images[t.note.id] ?? t.note.image;
-          if (image === t.note.image) continue;
-          t.note.image = image;
-          t.querySelector('.vignette').replaceWith(illustration(t.note));
+          montrerImage(t, images[t.note.id] ?? t.note.image);
         }
       } catch { /* les tuiles gardent leur symbole */ }
       demandes--;
       demander();
+    }
+
+    /** Met à jour l'image d'une tuile ; sans image, un bouton propose d'en ajouter une. */
+    function montrerImage(t, image) {
+      if (image !== t.note.image) {
+        t.note.image = image;
+        t.querySelector('.vignette').replaceWith(illustration(t.note));
+      }
+      t.querySelector('.poser')?.remove();
+      if (!image && !t.note.chercher) {
+        t.append(el('button', { classe: 'poser', type: 'button', 'aria-label': `Ajouter une image à « ${t.note.titre} »`, onclick: () => choisirImage(t.note, (nouvelle) => montrerImage(t, nouvelle)) }, icone('photo'), 'Ajouter une image'));
+      }
+    }
+
+    /** Réduit l'image dans le navigateur : l'envoi reste léger, même avec une photo de téléphone. */
+    async function preparerImage(fichier) {
+      let i;
+      try { i = await createImageBitmap(fichier); } catch { throw new Error("Cette image n'a pas pu être lue. Essayez avec une capture d'écran ou une photo JPEG ou PNG."); }
+      const ratio = Math.min(1, 1600 / Math.max(i.width, i.height));
+      const c = el('canvas', {});
+      c.width = Math.max(1, Math.round(i.width * ratio));
+      c.height = Math.max(1, Math.round(i.height * ratio));
+      const x = c.getContext('2d');
+      x.fillStyle = '#FFFFFF';
+      x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(i, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.86);
+    }
+
+    /** Fenêtre d'ajout d'image : coller, choisir un fichier ou glisser. */
+    function choisirImage(n, fini) {
+      let image = '';
+      const tactile = matchMedia('(pointer: coarse)').matches;
+      const coller = navigator.clipboard?.read ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+        try {
+          for (const x of await navigator.clipboard.read()) {
+            const type = x.types.find((t) => t.startsWith('image/'));
+            if (type) return recevoir(await x.getType(type));
+          }
+          dire("Aucune image à coller. Faites d'abord une capture d'écran ou copiez une image.");
+        } catch { dire(tactile ? "Le collage n'a pas été autorisé. Vous pouvez choisir une photo." : "Le collage n'a pas été autorisé. Essayez avec Ctrl + V, ou choisissez un fichier."); }
+      } }, 'Coller') : null;
+      const consigne = el('p', {}, tactile ? (coller ? "Copiez votre capture d'écran puis appuyez sur Coller, ou choisissez une photo." : 'Choisissez une photo ou une capture.') : "Faites une capture d'écran, puis collez-la ici avec Ctrl + V. Vous pouvez aussi glisser une image.");
+      const zone = el('div', { classe: 'depot' }, consigne);
+      const fichier = el('input', { classe: 'cache', type: 'file', accept: 'image/*', onchange: () => { if (fichier.files[0]) recevoir(fichier.files[0]); fichier.value = ''; } });
+      const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
+      const dire = (t) => { erreur.textContent = t; erreur.hidden = !t; };
+      const valider = el('button', { classe: 'principal', disabled: true }, 'Enregistrer dans Notion');
+      async function recevoir(f) {
+        dire('');
+        try {
+          image = await preparerImage(f);
+          zone.replaceChildren(el('img', { src: image, alt: "Aperçu de l'image" }));
+          valider.disabled = false;
+        } catch (x) { dire(x.message); }
+      }
+      const form = el('form', { onsubmit: async (e) => {
+        e.preventDefault();
+        valider.disabled = true;
+        dire('');
+        try {
+          const r = await api('note_image', {}, { id: n.id, image: image.slice(image.indexOf(',') + 1) });
+          fenetre.close();
+          avis('Image ajoutée dans Notion.');
+          fini(r.image);
+        } catch (x) { dire(x.message); valider.disabled = false; }
+      } }, el('p', { classe: 'discret' }, `L'image sera placée en haut de la page « ${n.titre} », dans Notion.`), zone,
+      el('div', { classe: 'choix' }, coller, el('button', { classe: 'secondaire', type: 'button', onclick: () => fichier.click() }, tactile ? 'Choisir une photo' : 'Choisir un fichier'), fichier), erreur, valider);
+      const fenetre = dialogue('Ajouter une image', form);
+      const surCollage = (e) => {
+        const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
+        e.preventDefault();
+        if (f) recevoir(f); else dire("Aucune image à coller. Faites d'abord une capture d'écran ou copiez une image.");
+      };
+      document.addEventListener('paste', surCollage);
+      fenetre.addEventListener('close', () => document.removeEventListener('paste', surCollage));
+      fenetre.addEventListener('dragover', (e) => e.preventDefault());
+      fenetre.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) recevoir(e.dataTransfer.files[0]); });
     }
 
     function tuileNote(n) {
@@ -520,6 +596,7 @@
       }
       t.note = n;
       if (n.chercher) guetteur.observe(t);
+      else montrerImage(t, n.image);
       return t;
     }
 
@@ -726,6 +803,7 @@
             completer,
             el('div', { classe: 'suites' },
               el('a', { classe: 'site', href: n.notion, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir dans Notion'),
+              el('button', { classe: 'site', type: 'button', onclick: () => choisirImage(n, () => { liste = []; lire(id); }) }, icone('photo'), 'Ajouter une image'),
               el('button', { classe: 'site danger', type: 'button', onclick: jeter }, icone('corbeille'), 'Mettre à la corbeille')))));
       scrollTo(0, 0);
     }
