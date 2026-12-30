@@ -125,7 +125,7 @@ try {
             case 'liste':
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
             case 'notes':
-                repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
+                repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(100000, (int) ($_GET['debut'] ?? 0)))));
             case 'illustration':
                 repondre(etat_illustration());
             case 'vignette':
@@ -255,6 +255,8 @@ try {
         case 'note_cocher':
             notion('PATCH', '/blocks/' . notion_id($d['bloc'] ?? null), ['to_do' => ['checked' => !empty($d['valeur'])]]);
             repondre([]);
+        case 'note_reprendre':
+            repondre(reprendre_note($d));
         case 'note_corbeille':
             jeter_note($d);
             repondre([]);

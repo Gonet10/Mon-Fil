@@ -60,12 +60,12 @@
   }
 
   let minuterieAvis;
-  function avis(texte) {
+  function avis(texte, action = null) {
     document.querySelector('.avis')?.remove();
     clearTimeout(minuterieAvis);
-    const n = el('div', { classe: 'avis', role: 'status' }, texte);
+    const n = el('div', { classe: 'avis', role: 'status' }, el('span', {}, texte), action ? el('button', { type: 'button', onclick: () => { n.remove(); action.faire(); } }, action.nom) : null);
     document.body.append(n);
-    minuterieAvis = setTimeout(() => n.remove(), 5000);
+    minuterieAvis = setTimeout(() => n.remove(), action ? 8000 : 5000);
   }
 
   async function api(action, parametres = {}, envoi = null) {
@@ -445,7 +445,7 @@
     let q = '';
     let liste = [];
     let infos = null;
-    let numeroPage = 0;
+    const jetees = new Set(); // notes mises à la corbeille : elles ne doivent pas réapparaître pendant l'envoi
     let numero = 0;
     let hauteur = 0;
     let vue = null;          // éléments de la section affichée, ou null ailleurs
@@ -519,7 +519,9 @@
         t.querySelector('.vignette').replaceWith(illustration(t.note));
       }
       t.querySelector('.poser')?.remove();
-      if (!image && !t.note.chercher) {
+      if (!t.querySelector('.jeter')) t.append(el('button', { classe: 'jeter', type: 'button', title: 'Mettre à la corbeille', 'aria-label': `Mettre « ${t.note.titre} » à la corbeille`, onclick: () => jeterVite(t) }, icone('corbeille')));
+      if (!image && t.note.chercher) return;
+      if (!image) {
         t.append(el('button', { classe: 'poser', type: 'button', 'aria-label': `Ajouter une image à « ${t.note.titre} »`, onclick: () => remplacer(t) }, icone('photo'), 'Ajouter une image'));
       } else if (image) {
         t.append(el('button', { classe: 'poser rond', type: 'button', title: 'Recadrer', 'aria-label': `Recadrer l'image de « ${t.note.titre} »`, onclick: () => recadrer(t) }, icone('cadre')));
@@ -698,6 +700,42 @@
       champ.brancher(fenetre);
     }
 
+    function compter(n, ecart) {
+      const tag = infos?.tags.find((x) => x.id === n.tag);
+      if (tag) tag.nombre += ecart;
+      else if (infos) infos.sansTag += ecart;
+      if (vue) peindreTags();
+    }
+
+    /** Tri rapide : la tuile part aussitôt, et « Annuler » la remet à sa place. */
+    async function jeterVite(t) {
+      const n = t.note;
+      const voisine = t.nextElementSibling;
+      const rang = liste.indexOf(n);
+      const remettre = () => {
+        jetees.delete(n.id);
+        compter(n, 1);
+        if (!vue) { liste = []; return; }
+        if (!t.grille.isConnected) { charger(true); return; }
+        liste.splice(Math.max(0, voisine?.isConnected ? liste.indexOf(voisine.note) : Math.min(rang, liste.length)), 0, n);
+        vue.grille.insertBefore(t, voisine?.isConnected ? voisine : vue.grille.children[rang] || null);
+        vue.message.hidden = true;
+      };
+      t.grille = vue.grille;
+      jetees.add(n.id);
+      liste = liste.filter((x) => x !== n);
+      t.remove();
+      voisine?.querySelector('.jeter')?.focus({ preventScroll: true });
+      compter(n, -1);
+      const envoi = api('note_corbeille', {}, { id: n.id });
+      avis(`« ${n.titre.length > 32 ? n.titre.slice(0, 31).trim() + '…' : n.titre} » à la corbeille`, { nom: 'Annuler', faire: async () => {
+        try { await envoi; } catch { return; } // l'échec a déjà remis la tuile
+        try { await api('note_reprendre', {}, { id: n.id }); remettre(); } catch (x) { avis(x.message); }
+      } });
+      try { await envoi; } catch (x) { remettre(); avis(x.message); return; }
+      if (vue && liste.length < 12) { if (infos?.suite) charger(false); else if (!liste.length) peindre(); }
+    }
+
     function tuileNote(n) {
       const t = el('article', { classe: 'tuile note', teinte: n.couleur },
         el('a', { href: '#note/' + n.id },
@@ -723,8 +761,8 @@
         t.append(el('div', { classe: 'classer' }, s));
       }
       t.note = n;
+      montrerImage(t, n.image);
       if (n.chercher) guetteur.observe(t);
-      else montrerImage(t, n.image);
       return t;
     }
 
@@ -751,14 +789,13 @@
 
     async function charger(depuisLeDebut) {
       const n = ++numero;
-      if (depuisLeDebut) numeroPage = 0;
       try {
-        const d = await api('notes', { filtre: filtreNotes, q, page: numeroPage });
+        const d = await api('notes', { filtre: filtreNotes, q, debut: depuisLeDebut ? 0 : liste.length });
         if (n !== numero) return;
         if (!d.connecte) { infos = null; if (vue) ecranConnexion(); return; }
         infos = d;
         const connus = new Set(depuisLeDebut ? [] : liste.map((x) => x.id));
-        const recus = d.notes.filter((x) => !connus.has(x.id));
+        const recus = d.notes.filter((x) => !connus.has(x.id) && !jetees.has(x.id));
         liste = depuisLeDebut ? recus : liste.concat(recus);
         peindre(depuisLeDebut ? null : recus);
       } catch (x) { avis(x.message); }
@@ -801,7 +838,7 @@
         tags: el('nav', { classe: 'filtres', 'aria-label': 'Tags' }),
         grille: el('div', { classe: 'grille' }),
         message: el('p', { classe: 'message', hidden: true }),
-        plus: el('button', { classe: 'secondaire plus', type: 'button', hidden: true, onclick: async () => { vue.plus.disabled = true; numeroPage++; await charger(false); if (vue) vue.plus.disabled = false; } }, 'Afficher plus de notes')
+        plus: el('button', { classe: 'secondaire plus', type: 'button', hidden: true, onclick: async () => { vue.plus.disabled = true; await charger(false); if (vue) vue.plus.disabled = false; } }, 'Afficher plus de notes')
       };
       appli.replaceChildren(el('div', { classe: 'page' }, haut, vue.tags, el('main', {}, vue.grille, vue.message), vue.plus));
       if (liste.length && infos) { peindre(); scrollTo(0, hauteur); } else { scrollTo(0, 0); await charger(true); }

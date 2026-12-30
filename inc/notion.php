@@ -245,7 +245,7 @@ function nom_site(string $url): string
     return ['youtu.be' => 'YouTube', 'youtube.com' => 'YouTube', 'instagram.com' => 'Instagram', 'facebook.com' => 'Facebook', 'fb.watch' => 'Facebook', 'tiktok.com' => 'TikTok', 'vm.tiktok.com' => 'TikTok', 'pinterest.com' => 'Pinterest', 'pin.it' => 'Pinterest', 'marmiton.org' => 'Marmiton', 'amazon.fr' => 'Amazon'][$h] ?? $h;
 }
 
-function lister_notes(string $filtre, string $q, int $page): array
+function lister_notes(string $filtre, string $q, int $debut): array
 {
     if (lire_reglage('notion_jeton') === '') {
         return ['connecte' => false];
@@ -263,7 +263,7 @@ function lister_notes(string $filtre, string $q, int $page): array
         $ou[] = "recherche LIKE ? ESCAPE '!'";
         $v[] = '%' . strtr($mot, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
     }
-    $lignes = requete(SELECT_NOTES . ' WHERE ' . implode(' AND ', $ou) . ' ORDER BY n.cree DESC, n.id LIMIT ' . (NOTES_PAR_PAGE + 1) . ' OFFSET ' . $page * NOTES_PAR_PAGE, $v)->fetchAll();
+    $lignes = requete(SELECT_NOTES . ' WHERE ' . implode(' AND ', $ou) . ' ORDER BY n.cree DESC, n.id LIMIT ' . (NOTES_PAR_PAGE + 1) . ' OFFSET ' . $debut, $v)->fetchAll();
     $nombres = requete('SELECT tag, COUNT(*) FROM fil_notes GROUP BY tag')->fetchAll(PDO::FETCH_KEY_PAIR);
     $tags = [];
     foreach (NOTION_TAGS as $id => [$nom, $couleur]) {
@@ -1045,6 +1045,19 @@ function completer_note(array $d): void
         throw new ErreurUtilisateur('Écrivez le texte à ajouter.');
     }
     ajouter_blocs($n['id'], $blocs);
+}
+
+/** Ressort une page de la corbeille, après avoir vérifié qu'elle vient bien de la base de notes. */
+function reprendre_note(array $d): array
+{
+    $id = notion_id($d['id'] ?? null);
+    $base = notion_base();
+    $p = notion('GET', "/pages/$id");
+    if (str_replace('-', '', $p['parent']['data_source_id'] ?? '') !== str_replace('-', '', $base['id'])) {
+        throw new ErreurUtilisateur('Cette page ne vient pas de votre base de notes.');
+    }
+    enregistrer_note(notion('PATCH', "/pages/$id", ['in_trash' => false]), $base);
+    return note_publique(note_requise($p['id']));
 }
 
 function jeter_note(array $d): void
