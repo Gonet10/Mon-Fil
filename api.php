@@ -226,6 +226,8 @@ try {
             repondre([]);
         case 'notes_vignettes':
             repondre(['images' => (object) preparer_vignettes(array_slice(is_array($d['ids'] ?? null) ? $d['ids'] : [], 0, 6))]);
+        case 'note_cadrer':
+            repondre(cadrer_note($d));
         case 'note_image':
             repondre(['image' => ajouter_image($d)]);
         case 'note_creer':

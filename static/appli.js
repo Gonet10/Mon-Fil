@@ -11,6 +11,7 @@
     partage: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8',
     plus: 'M12 5v14M5 12h14',
     photo: 'M4 7h3.500L9 4.500h6L16.500 7H20v12.500H4zM12 9.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 1 0 0-7',
+    cadre: 'M7 3v14h14M3 7h14v14',
     crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
@@ -452,13 +453,29 @@
 
     addEventListener('scroll', () => { if (vue && location.hash === '#notes') hauteur = scrollY; }, { passive: true });
 
+    /** Dimensions de l'image, en parts de la vignette (16/9), quand elle la remplit juste. */
+    function etendue(img) {
+      const r = (img.naturalWidth / img.naturalHeight) / (16 / 9);
+      return r >= 1 ? [r, 1] : [1, 1 / r];
+    }
+
+    /** Applique un cadrage, sans laisser de vide quand l'image est assez grande ; renvoie le cadrage retenu. */
+    function placer(img, c) {
+      const [l, h] = etendue(img).map((v) => v * c.zoom);
+      const borner = (v, taille) => (taille <= 1 ? 0.5 : Math.min(1 - 0.5 / taille, Math.max(0.5 / taille, v)));
+      const x = borner(c.x, l);
+      const y = borner(c.y, h);
+      Object.assign(img.style, { position: 'absolute', maxWidth: 'none', objectFit: 'fill', width: l * 100 + '%', height: h * 100 + '%', left: (0.5 - x * l) * 100 + '%', top: (0.5 - y * h) * 100 + '%' });
+      return { x, y, zoom: c.zoom };
+    }
+
     function illustration(n) {
       const boite = el('div', { classe: 'vignette symbole', teinte: n.couleur });
       const symbole = () => {
         const s = n.icone.startsWith('https://') ? el('img', { classe: 'pictogramme', src: n.icone, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : el('span', { 'aria-hidden': 'true' }, n.icone);
         boite.replaceChildren(s);
       };
-      if (n.image) boite.append(el('img', { src: n.image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: symbole }));
+      if (n.image) boite.append(el('img', { src: n.image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: symbole, onload: (e) => { if (n.cadre) placer(e.target, n.cadre); } }));
       else symbole();
       return boite;
     }
@@ -485,7 +502,9 @@
         const { images } = await api('notes_vignettes', {}, { ids: lot.map((t) => t.note.id) });
         for (const t of lot) {
           t.note.chercher = false;
-          montrerImage(t, images[t.note.id] ?? t.note.image);
+          const v = images[t.note.id];
+          if (v) montrerImage(t, v.image, v.cadre);
+          else montrerImage(t, t.note.image);
         }
       } catch { /* les tuiles gardent leur symbole */ }
       demandes--;
@@ -493,15 +512,91 @@
     }
 
     /** Met à jour l'image d'une tuile ; sans image, un bouton propose d'en ajouter une. */
-    function montrerImage(t, image) {
-      if (image !== t.note.image) {
+    function montrerImage(t, image, cadre = t.note.cadre) {
+      if (image !== t.note.image || cadre !== t.note.cadre) {
         t.note.image = image;
+        t.note.cadre = cadre;
         t.querySelector('.vignette').replaceWith(illustration(t.note));
       }
       t.querySelector('.poser')?.remove();
       if (!image && !t.note.chercher) {
-        t.append(el('button', { classe: 'poser', type: 'button', 'aria-label': `Ajouter une image à « ${t.note.titre} »`, onclick: () => choisirImage(t.note, (nouvelle) => montrerImage(t, nouvelle)) }, icone('photo'), 'Ajouter une image'));
+        t.append(el('button', { classe: 'poser', type: 'button', 'aria-label': `Ajouter une image à « ${t.note.titre} »`, onclick: () => remplacer(t) }, icone('photo'), 'Ajouter une image'));
+      } else if (image) {
+        t.append(el('button', { classe: 'poser rond', type: 'button', title: 'Recadrer', 'aria-label': `Recadrer l'image de « ${t.note.titre} »`, onclick: () => recadrer(t) }, icone('cadre')));
       }
+    }
+
+    /** Ajoute une image à la note, puis propose aussitôt de la recadrer. */
+    function remplacer(t) {
+      choisirImage(t.note, (nouvelle) => { montrerImage(t, nouvelle, null); if (nouvelle) recadrer(t); });
+    }
+
+    /** Fenêtre de recadrage : on déplace l'image dans le cadre, on zoome au curseur, à la molette ou à deux doigts. */
+    function recadrer(t) {
+      const n = t.note;
+      const depart = n.cadre || { x: 0.5, y: 0.5, zoom: 1 };
+      let c = { ...depart };
+      let min = 1;
+      const max = 4;
+      const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
+      const valider = el('button', { classe: 'principal', disabled: true }, 'Enregistrer');
+      const zoom = el('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Zoom', oninput: () => { c.zoom = min * (max / min) ** (zoom.value / 1000); peindreCadre(); } });
+      const img = el('img', { src: n.image, alt: '', draggable: 'false', referrerpolicy: 'no-referrer', onload: () => {
+        const [l, h] = etendue(img);
+        min = 1 / Math.max(l, h);
+        valider.disabled = false;
+        peindreCadre();
+      } });
+      const cadre = el('div', { classe: 'cadre', teinte: n.couleur, tabindex: 0, role: 'group', 'aria-label': 'Image à recadrer. Flèches pour déplacer, plus et moins pour zoomer.' }, img);
+      function peindreCadre() {
+        c.zoom = Math.min(max, Math.max(min, c.zoom));
+        c = placer(img, c);
+        zoom.value = min >= max ? 0 : 1000 * Math.log(c.zoom / min) / Math.log(max / min);
+      }
+      const deplacer = (dx, dy) => {
+        c.x -= dx / img.offsetWidth;
+        c.y -= dy / img.offsetHeight;
+        peindreCadre();
+      };
+      const doigts = new Map();
+      const ecart = () => { const [a, b] = [...doigts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+      cadre.addEventListener('pointerdown', (e) => { cadre.setPointerCapture(e.pointerId); doigts.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+      cadre.addEventListener('pointermove', (e) => {
+        const avant = doigts.get(e.pointerId);
+        if (!avant || valider.disabled) return;
+        const distance = doigts.size === 2 ? ecart() : 0;
+        doigts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (distance) c.zoom *= ecart() / distance;
+        deplacer((e.clientX - avant.x) / doigts.size, (e.clientY - avant.y) / doigts.size);
+      });
+      for (const fin of ['pointerup', 'pointercancel']) cadre.addEventListener(fin, (e) => doigts.delete(e.pointerId));
+      cadre.addEventListener('wheel', (e) => { e.preventDefault(); c.zoom *= Math.exp(-e.deltaY / 500); peindreCadre(); }, { passive: false });
+      cadre.addEventListener('keydown', (e) => {
+        const pas = { ArrowLeft: [15, 0], ArrowRight: [-15, 0], ArrowUp: [0, 15], ArrowDown: [0, -15] }[e.key];
+        if (pas) deplacer(...pas);
+        else if (e.key === '+' || e.key === '-') { c.zoom *= e.key === '+' ? 1.1 : 1 / 1.1; peindreCadre(); } else return;
+        e.preventDefault();
+      });
+      const form = el('form', { onsubmit: async (e) => {
+        e.preventDefault();
+        valider.disabled = true;
+        erreur.hidden = true;
+        try {
+          const r = await api('note_cadrer', {}, { id: n.id, ...c });
+          fenetre.close();
+          avis('Vignette recadrée.');
+          montrerImage(t, r.image, r.cadre);
+        } catch (x) { erreur.textContent = x.message; erreur.hidden = false; valider.disabled = false; }
+      } },
+        el('p', { classe: 'discret' }, "Déplacez l'image dans le cadre. La photo d'origine reste entière dans Notion."),
+        cadre,
+        el('label', { classe: 'zoom' }, 'Zoom', zoom),
+        el('div', { classe: 'choix' },
+          el('button', { classe: 'secondaire', type: 'button', onclick: () => { c = { x: 0.5, y: 0.5, zoom: min }; peindreCadre(); } }, 'Image entière'),
+          el('button', { classe: 'secondaire', type: 'button', onclick: () => { c = { x: 0.5, y: 0.5, zoom: 1 }; peindreCadre(); } }, 'Recentrer'),
+          el('button', { classe: 'secondaire', type: 'button', onclick: () => { fenetre.close(); remplacer(t); } }, "Changer l'image")),
+        erreur, valider);
+      const fenetre = dialogue('Recadrer la vignette', form);
     }
 
     /** Réduit l'image dans le navigateur : l'envoi reste léger, même avec une photo de téléphone. */

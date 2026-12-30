@@ -213,6 +213,7 @@ function synchroniser_notes(bool $complete): void
             }
         }
         requete('DELETE FROM fil_vignettes WHERE id NOT IN (SELECT id FROM fil_notes)');
+        requete('DELETE FROM fil_cadres WHERE id NOT IN (SELECT id FROM fil_notes)');
         $gardees = array_flip(requete('SELECT id FROM fil_vignettes')->fetchAll(PDO::FETCH_COLUMN));
         foreach (glob(DOSSIER_VIGNETTES . '/*.jpg') ?: [] as $f) {
             if (!isset($gardees[basename($f, '.jpg')])) {
@@ -231,7 +232,7 @@ function note_publique(array $n): array
     [$nom, $couleur, $symbole] = NOTION_TAGS[$n['tag']] ?? [$n['tag'] ?: 'À classer', '#53636F', '📄'];
     return [
         'id' => $n['id'], 'titre' => $n['titre'], 'tag' => $n['tag'], 'tagNom' => $nom, 'couleur' => $couleur,
-        'icone' => $n['icone'] ?: $symbole, 'image' => adresse_vignette($n), 'chercher' => vignette_a_chercher($n), 'liens' => $liens,
+        'icone' => $n['icone'] ?: $symbole, 'image' => adresse_vignette($n), 'cadre' => cadre($n), 'chercher' => vignette_a_chercher($n), 'liens' => $liens,
         'sites' => implode(', ', array_unique(array_map('nom_site', $liens))),
         'cree' => (int) $n['cree'], 'modifie' => (int) $n['modifie'],
         'notion' => 'https://www.notion.so/' . str_replace('-', '', $n['id']),
@@ -284,7 +285,7 @@ function note_requise(mixed $id): array
 // --- Vignettes ---------------------------------------------------------
 // Les photos placées dans Notion ont des adresses qui expirent : on en garde une copie réduite.
 
-const SELECT_NOTES = 'SELECT n.*, v.source AS v_source, v.modifie AS v_modifie, v.verifie AS v_verifie FROM fil_notes n LEFT JOIN fil_vignettes v ON v.id = n.id';
+const SELECT_NOTES = 'SELECT n.*, v.source AS v_source, v.modifie AS v_modifie, v.verifie AS v_verifie, c.image AS c_image, c.x AS c_x, c.y AS c_y, c.zoom AS c_zoom FROM fil_notes n LEFT JOIN fil_vignettes v ON v.id = n.id LEFT JOIN fil_cadres c ON c.id = n.id';
 
 function adresse_vignette(array $n): string
 {
@@ -292,9 +293,57 @@ function adresse_vignette(array $n): string
         return $n['image'];
     }
     if (!empty($n['v_source'])) {
-        return 'api.php?a=vignette&id=' . $n['id'] . '&v=' . hash('crc32b', $n['v_source']);
+        return 'api.php?a=vignette&id=' . $n['id'] . '&v=' . hash('crc32b', $n['v_source']) . ((cadre($n)['zoom'] ?? 0) > 1 ? '&g=1' : '');
     }
     return $n['image'] === 'couverture' ? '' : $n['image'];
+}
+
+/** Repère de l'image affichée : un cadrage ne vaut que pour l'image sur laquelle il a été fait. */
+function repere_image(array $n): string
+{
+    return hash('crc32b', (string) ($n['v_source'] ?? '') ?: $n['image']);
+}
+
+/** Cadrage choisi : point central de l'image (de 0 à 1) et zoom, où 1 remplit juste la vignette. */
+function cadre(array $n): ?array
+{
+    return ($n['c_image'] ?? null) === repere_image($n) ? ['x' => $n['c_x'] / 10000, 'y' => $n['c_y'] / 10000, 'zoom' => $n['c_zoom'] / 1000] : null;
+}
+
+function cadrer_note(array $d): array
+{
+    $n = note_requise($d['id'] ?? null);
+    $valeur = fn (string $cle, float $min, float $max): float => max($min, min($max, is_numeric($d[$cle] ?? null) ? (float) $d[$cle] : $min));
+    requete('DELETE FROM fil_cadres WHERE id = ?', [$n['id']]);
+    if (empty($d['annuler'])) {
+        $zoom = $valeur('zoom', 0.05, 5);
+        if ($zoom > 1) {
+            agrandir_vignette($n);
+        }
+        requete('INSERT INTO fil_cadres (id, image, x, y, zoom) VALUES (?, ?, ?, ?, ?)', [$n['id'], repere_image($n), (int) round($valeur('x', 0, 1) * 10000), (int) round($valeur('y', 0, 1) * 10000), (int) round($zoom * 1000)]);
+    }
+    return note_publique(note_requise($n['id']));
+}
+
+/** Refait la copie en plus grand, pour qu'une image zoomée reste nette. En cas d'échec, l'ancienne reste. */
+function agrandir_vignette(array $n): void
+{
+    $f = DOSSIER_VIGNETTES . "/{$n['id']}.jpg";
+    if (empty($n['v_source']) || !is_file($f) || (@getimagesize($f)[0] ?? 0) > 640) {
+        return;
+    }
+    try {
+        $trouvee = chercher_image($n);
+    } catch (ErreurUtilisateur) {
+        return;
+    }
+    if ($trouvee && $trouvee[0] === $n['v_source']) {
+        $r = telecharger([['url' => $trouvee[1], 'max' => 25 * 1024 * 1024]])[0];
+        $image = $r['erreur'] === '' ? reduire_image($r['corps'], 1400) : '';
+        if ($image !== '') {
+            @file_put_contents($f, $image, LOCK_EX);
+        }
+    }
 }
 
 /** Vrai si la page a changé depuis la dernière recherche d'image, ou si celle-ci a échoué il y a plus d'une heure. */
@@ -366,8 +415,8 @@ function chercher_image(array $n): ?array
     return null;
 }
 
-/** Réduit une image à 640 points de large. Renvoie une chaîne vide si elle est illisible. */
-function reduire_image(string $corps): string
+/** Réduit une image à la largeur voulue. Renvoie une chaîne vide si elle est illisible. */
+function reduire_image(string $corps, int $largeur = 640): string
 {
     $t = @getimagesizefromstring($corps);
     if (!$t || $t[0] < 1 || $t[1] < 1 || $t[0] * $t[1] > 50000000) {
@@ -381,7 +430,7 @@ function reduire_image(string $corps): string
     if (!$i) {
         return '';
     }
-    $ratio = min(1, 640 / $t[0]);
+    $ratio = min(1, $largeur / $t[0]);
     $l = max(1, (int) round($t[0] * $ratio));
     $h = max(1, (int) round($t[1] * $ratio));
     $r = imagecreatetruecolor($l, $h);
@@ -401,7 +450,7 @@ function reduire_image(string $corps): string
     return (string) ob_get_clean();
 }
 
-/** Cherche et enregistre l'image de plusieurs notes ; renvoie identifiant => adresse. */
+/** Cherche et enregistre l'image de plusieurs notes ; renvoie identifiant => adresse et cadrage. */
 function preparer_vignettes(array $ids): array
 {
     if (!is_dir(DOSSIER_VIGNETTES)) {
@@ -453,7 +502,8 @@ function preparer_vignettes(array $ids): array
     }
     $adresses = [];
     foreach ($notes as $id => $n) {
-        $adresses[$id] = adresse_vignette(requete(SELECT_NOTES . ' WHERE n.id = ?', [$id])->fetch() ?: $n);
+        $n = requete(SELECT_NOTES . ' WHERE n.id = ?', [$id])->fetch() ?: $n;
+        $adresses[$id] = ['image' => adresse_vignette($n), 'cadre' => cadre($n)];
     }
     return $adresses;
 }
