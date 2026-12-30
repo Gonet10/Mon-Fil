@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/inc/base.php';
 require __DIR__ . '/inc/flux.php';
+require __DIR__ . '/inc/notion.php';
 
 const PAR_PAGE = 41;
 
@@ -85,6 +86,7 @@ function etat(): array
         'derniere' => (int) lire_reglage('derniere', '0'),
         'automatique' => time() - (int) lire_reglage('tache', '0') < 2 * 86400,
         'perime' => est_perime(),
+        'notion' => lire_reglage('notion_jeton') !== '' ? (notion_base()['nom'] ?: 'Base Notion') : '',
         'version' => VERSION . ' du ' . DATE_VERSION,
         'commande' => '/usr/local/bin/php ' . realpath(__DIR__) . '/cron.php',
     ];
@@ -121,6 +123,10 @@ try {
                 repondre(etat());
             case 'liste':
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
+            case 'notes':
+                repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
+            case 'note':
+                repondre(lire_note($_GET['id'] ?? null));
             case 'article':
                 $a = requete('SELECT a.id, a.titre, a.resume, a.contenu, a.url, a.image, a.publie, a.lu, a.favori, a.complet, a.source_nom AS source, a.theme_id, t.nom AS theme, t.couleur FROM fil_articles a LEFT JOIN fil_themes t ON t.id = a.theme_id WHERE a.id = ?', [(int) ($_GET['id'] ?? 0)])->fetch();
                 $a ? repondre(article_public($a)) : repondre(['erreur' => 'Cet article n\'est plus disponible.'], 404);
@@ -206,6 +212,28 @@ try {
             ecrire_reglage('mot_de_passe', password_hash((string) $d['nouveau'], PASSWORD_DEFAULT));
             requete('DELETE FROM fil_connexions WHERE jeton <> ?', [hash('sha256', $_COOKIE['monfil'])]);
             repondre(['message' => 'Mot de passe changé. Vos autres appareils devront se reconnecter.']);
+        case 'notion_connecter':
+            connecter_notion($d);
+            repondre([]);
+        case 'notion_deconnecter':
+            deconnecter_notion();
+            repondre(etat());
+        case 'notes_synchroniser':
+            synchroniser_notes(!empty($d['complete']));
+            repondre([]);
+        case 'note_creer':
+            repondre(creer_note($d));
+        case 'note_modifier':
+            repondre(modifier_note($d));
+        case 'note_completer':
+            completer_note($d);
+            repondre([]);
+        case 'note_cocher':
+            notion('PATCH', '/blocks/' . notion_id($d['bloc'] ?? null), ['to_do' => ['checked' => !empty($d['valeur'])]]);
+            repondre([]);
+        case 'note_corbeille':
+            jeter_note($d);
+            repondre([]);
         case 'deconnexion':
             fermer_connexion();
             repondre([]);

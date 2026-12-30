@@ -42,7 +42,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .page { max-width: 1720px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) clamp(16px, 3vw, 40px) 48px; display: flex; flex-direction: column; gap: 20px; }
 .entete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .entete h1 { font-size: 34px; }
-.outils { display: flex; align-items: center; gap: 8px; flex: 0 1 660px; min-width: min(100%, 300px); }
+.outils { display: flex; align-items: center; gap: 8px; flex: 0 1 560px; min-width: min(100%, 300px); }
 .outils label { flex: 1 1 100px; min-width: 0; }
 .outils input { background: var(--carte); border-color: var(--trait); }
 .filtres { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * clamp(16px, 3vw, 40px)); padding: 4px clamp(16px, 3vw, 40px); }
@@ -114,6 +114,49 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .partage h2 { font-weight: 600; font-size: 24px; }
 .partage .discret { margin-bottom: 6px; overflow-wrap: anywhere; }
 .partage .secondaire { min-height: 50px; display: flex; align-items: center; justify-content: center; color: var(--encre); text-decoration: none; font-size: 17px; }
+
+/* Notes Notion */
+.rubriques { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--carte); border: 1px solid var(--trait); }
+.rubriques a { min-height: 40px; padding: 0 16px; border-radius: 7px; display: flex; align-items: center; color: var(--encre); font-weight: 700; text-decoration: none; }
+.rubriques a[aria-current] { background: var(--accent); color: var(--sur-accent); }
+.nombre { font-weight: 400; }
+.ajouter { display: flex; align-items: center; gap: 6px; padding-left: 12px; flex: none; }
+.symbole { font-size: 52px; }
+.vignette .pictogramme { width: 64px; height: 64px; object-fit: contain; background: none; }
+.tuile.note { flex-direction: column; }
+.note .symbole:not(:has(img:not(.pictogramme))) { aspect-ratio: 16 / 6; }
+.classer { padding: 0 16px 16px; }
+.connexion { max-width: 640px; }
+.etapes { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 8px; }
+textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); border-radius: 8px; background: var(--fond); color: inherit; font: inherit; resize: vertical; }
+.completer { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.completer textarea { background: var(--carte); }
+.site.danger { border-color: var(--alerte); color: var(--alerte); }
+.partage.large { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
+.partage form { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
+.partage fieldset { border: 0; margin: 0; padding: 0; }
+.partage legend { padding: 0 0 6px; }
+.champ, .liens { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.champ .lien { align-self: flex-start; }
+.choix { display: flex; flex-wrap: wrap; gap: 8px; }
+.choix label { display: block; cursor: pointer; }
+.choix input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.choix span { display: flex; align-items: center; height: 44px; padding: 0 16px; border: 1px solid var(--doux); border-radius: 22px; font-weight: 700; }
+.choix input:checked + span { background: var(--teinte); border-color: var(--teinte); color: #FFFFFF; }
+.choix input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+.contenu video, .contenu audio { width: 100%; max-height: 80vh; border-radius: 8px; }
+.contenu details { margin: 0 0 .9em; }
+.contenu summary { font-weight: 700; text-decoration: none; display: list-item; min-height: 0; padding: 8px 0; }
+.contenu .retrait { padding-left: 1.3em; }
+.contenu .tache { flex-direction: row; align-items: flex-start; gap: 12px; margin: 0; padding: 6px 0; cursor: pointer; }
+.contenu .tache input { width: 24px; height: 24px; margin: .2em 0 0; flex: none; accent-color: var(--accent); }
+.contenu .tache input:checked + span { color: var(--doux); text-decoration: line-through; }
+.contenu .encart { display: flex; gap: 12px; padding: 16px; border-radius: 8px; background: var(--carte); }
+.contenu .encart p { margin: 0; }
+.contenu a.signet { display: flex; align-items: center; gap: 14px; min-height: 64px; margin: 0 0 12px; background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; overflow: hidden; color: var(--encre); text-decoration: none; font-size: 17px; line-height: 1.35; }
+.contenu .signet img { width: 132px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0; flex: none; }
+.contenu .signet > span { padding: 10px 14px; min-width: 0; }
+.contenu .signet span span { display: block; color: var(--doux); font-size: 15px; overflow-wrap: anywhere; }
 
 /* Réglages */
 .reglages { max-width: 1100px; gap: 24px; }

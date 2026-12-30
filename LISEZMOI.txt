@@ -27,6 +27,13 @@ Les noms des menus cPanel peuvent varier légèrement.
    Dans Mon fil > Réglages > Mise à jour, copiez la commande affichée.
    cPanel > Tâches Cron : choisissez « deux fois par heure » et collez la commande.
 
+6. Section Notes, reliée à Notion (facultatif)
+   Ouvrez « Notes » dans Mon fil et suivez les étapes affichées.
+   La base Notion doit avoir une colonne de type « Sélection » avec les tags
+   Bricolage, Informatique, quotidien et recette.
+   La clé d'accès est gardée dans « data » : ne partagez pas ce dossier.
+   Pour la révoquer, supprimez la connexion « Mon fil » dans Notion.
+
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
 

@@ -1,0 +1,565 @@
+<?php
+// Section Notes : lecture et gestion des pages d'une base Notion, classées par tag.
+// La clé d'accès reste sur le serveur : le navigateur ne la reçoit jamais.
+declare(strict_types=1);
+
+const NOTION_VERSION = '2026-03-11';
+const NOTES_PAR_PAGE = 40;
+/** Tags affichés : nom dans Notion => [nom affiché, couleur, symbole]. */
+const NOTION_TAGS = [
+    'Bricolage' => ['Bricolage', '#A3480B', '⚒️'],
+    'Informatique' => ['Informatique', '#6A3FB0', '🖥️'],
+    'quotidien' => ['Quotidien', '#A8326E', '🏠'],
+    'recette' => ['Recettes', '#1E7A3C', '🍽️'],
+];
+
+// --- Échanges avec Notion ----------------------------------------------
+
+function notion(string $methode, string $chemin, ?array $corps = null, ?string $jeton = null): array
+{
+    $jeton ??= lire_reglage('notion_jeton');
+    if ($jeton === '') {
+        throw new ErreurUtilisateur('Notion n\'est pas connecté.');
+    }
+    $base = config()['notion_api'] ?? 'https://api.notion.com/v1';
+    for ($essai = 1; ; $essai++) {
+        $attente = $essai;
+        $c = curl_init($base . $chemin);
+        curl_setopt_array($c, [
+            CURLOPT_CUSTOMREQUEST => $methode,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $jeton, 'Notion-Version: ' . NOTION_VERSION, 'Content-Type: application/json'],
+            CURLOPT_HEADERFUNCTION => function ($c, string $ligne) use (&$attente): int {
+                if (preg_match('~^retry-after:\s*(\d+)~i', $ligne, $m)) {
+                    $attente = min(10, max(1, (int) $m[1]));
+                }
+                return strlen($ligne);
+            },
+        ]);
+        if ($corps !== null) {
+            curl_setopt($c, CURLOPT_POSTFIELDS, json_encode($corps ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
+        $reponse = curl_exec($c);
+        $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
+        $d = is_string($reponse) ? json_decode($reponse, true) : null;
+        if ($code >= 200 && $code < 300 && is_array($d)) {
+            return $d;
+        }
+        // Une création n'est répétée que si Notion l'a refusée faute de place : jamais de doublon.
+        $repetable = $code === 429 || ($code === 503 && $methode !== 'POST') || ($code === 0 && $methode === 'GET');
+        if ($repetable && $essai < 4) {
+            sleep($attente);
+            continue;
+        }
+        error_log("Mon fil, Notion $methode $chemin : $code " . ($d['code'] ?? '') . ' ' . ($d['message'] ?? ''));
+        throw new ErreurUtilisateur(match (true) {
+            $code === 401 => 'Notion refuse la clé d\'accès. Vérifiez-la, ou créez-en une nouvelle.',
+            $code === 403 => 'La connexion Notion n\'a pas ce droit. Autorisez la lecture, la modification et l\'ajout de contenu.',
+            $code === 404 => 'Notion ne trouve pas cette page, ou la connexion n\'y a pas accès.',
+            $code === 429 => 'Notion reçoit trop de demandes. Réessayez dans une minute.',
+            $code === 400 => 'Notion n\'a pas accepté cette modification.',
+            default => 'Notion ne répond pas. Réessayez dans un instant.',
+        });
+    }
+}
+
+function notion_id(mixed $id): string
+{
+    if (!is_string($id) || !preg_match('~^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$~i', $id)) {
+        throw new ErreurUtilisateur('Page inconnue.');
+    }
+    return strtolower($id);
+}
+
+/** Cherche, parmi les bases accessibles, celle qui porte les tags attendus. */
+function trouver_base(string $jeton): array
+{
+    $attendus = array_map('normaliser', array_keys(NOTION_TAGS));
+    $meilleure = null;
+    $curseur = null;
+    do {
+        $r = notion('POST', '/search', ['filter' => ['property' => 'object', 'value' => 'data_source'], 'page_size' => 100] + ($curseur ? ['start_cursor' => $curseur] : []), $jeton);
+        foreach ($r['results'] as $s) {
+            $s = notion('GET', '/data_sources/' . $s['id'], null, $jeton);
+            $base = ['id' => $s['id'], 'nom' => texte_brut($s['title'] ?? []), 'titre' => '', 'type' => '', 'liens' => [], 'tags' => []];
+            $points = 0;
+            foreach ($s['properties'] as $nom => $p) {
+                if ($p['type'] === 'title') {
+                    $base['titre'] = $nom;
+                } elseif ($p['type'] === 'url') {
+                    $base['liens'][] = $nom;
+                } elseif ($p['type'] === 'select') {
+                    $tags = [];
+                    foreach ($p['select']['options'] as $o) {
+                        $i = array_search(normaliser($o['name']), $attendus, true);
+                        if ($i !== false) {
+                            $tags[array_keys(NOTION_TAGS)[$i]] = $o['name'];
+                        }
+                    }
+                    if (count($tags) > $points) {
+                        $points = count($tags);
+                        $base['type'] = $nom;
+                        $base['tags'] = $tags;
+                    }
+                }
+            }
+            natcasesort($base['liens']);
+            $base['liens'] = array_values($base['liens']);
+            if ($points > ($meilleure['points'] ?? 0)) {
+                $meilleure = ['points' => $points] + $base;
+            }
+        }
+        $curseur = $r['next_cursor'] ?? null;
+    } while ($curseur);
+    if (!$meilleure) {
+        throw new ErreurUtilisateur('La clé fonctionne, mais aucune base avec les tags bricolage, informatique, quotidien et recette n\'est accessible. Donnez à la connexion l\'accès à votre base de notes, puis réessayez.');
+    }
+    return $meilleure;
+}
+
+function notion_base(): array
+{
+    $b = json_decode(lire_reglage('notion_base', ''), true);
+    return is_array($b) ? $b : throw new ErreurUtilisateur('Notion n\'est pas connecté.');
+}
+
+function texte_brut(array $morceaux): string
+{
+    return trim(implode('', array_column($morceaux, 'plain_text')));
+}
+
+// --- Copie locale de la liste ------------------------------------------
+
+function image_video(string $url): string
+{
+    return preg_match('~(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/))([\w-]{11})~', $url, $m) ? "https://i.ytimg.com/vi/$m[1]/hqdefault.jpg" : '';
+}
+
+function enregistrer_note(array $p, array $base): void
+{
+    $id = $p['id'];
+    requete('DELETE FROM fil_notes WHERE id = ?', [$id]);
+    if (!empty($p['in_trash']) || !empty($p['is_archived'])) {
+        return;
+    }
+    $props = $p['properties'];
+    $titre = texte_brut($props[$base['titre']]['title'] ?? []) ?: 'Sans titre';
+    $type = $props[$base['type']]['select']['name'] ?? '';
+    $tag = array_search($type, $base['tags'], true);
+    $liens = [];
+    foreach ($base['liens'] as $nom) {
+        $liens[] = (string) ($props[$nom]['url'] ?? '');
+    }
+    $image = ($p['cover']['type'] ?? '') === 'external' ? image_sure($p['cover']['external']['url'], 'https://www.notion.so/') : '';
+    foreach ($liens as $l) {
+        $image = $image ?: image_video($l);
+    }
+    $icone = match ($p['icon']['type'] ?? '') {
+        'emoji' => $p['icon']['emoji'],
+        'external' => image_sure($p['icon']['external']['url'], 'https://www.notion.so/'),
+        default => '',
+    };
+    // Un tag hors de la liste (« pro » par exemple) est gardé tel quel et n'est pas affiché.
+    requete(
+        'INSERT INTO fil_notes (id, titre, tag, liens, image, icone, recherche, cree, modifie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [$id, mb_substr($titre, 0, 500), $tag === false ? $type : $tag, json_encode($liens, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $image, $icone, normaliser($titre . ' ' . implode(' ', $liens)), strtotime($p['created_time']), strtotime($p['last_edited_time'])]
+    );
+}
+
+/**
+ * Met à jour la copie locale. En temps normal, seules les pages modifiées depuis la dernière fois
+ * sont relues ; une lecture complète, une fois par jour ou à la demande, retire les pages supprimées.
+ */
+function synchroniser_notes(bool $complete): void
+{
+    $verrou = fopen(DOSSIER_DATA . '/notes.lock', 'c');
+    if (!$verrou || !flock($verrou, LOCK_EX | LOCK_NB)) {
+        return;
+    }
+    @set_time_limit(180);
+    $base = notion_base();
+    $debut = time();
+    $derniere = (int) lire_reglage('notion_derniere', '0');
+    $complete = $complete || $debut - (int) lire_reglage('notion_complete', '0') > 86400;
+    $demande = ['page_size' => 100, 'sorts' => [['timestamp' => 'last_edited_time', 'direction' => 'descending']]];
+    if (!$complete) {
+        $demande['filter'] = ['timestamp' => 'last_edited_time', 'last_edited_time' => ['on_or_after' => gmdate('Y-m-d\TH:i:s\Z', $derniere - 600)]];
+    }
+    $vues = [];
+    do {
+        $r = notion('POST', "/data_sources/{$base['id']}/query", $demande);
+        bd()->beginTransaction();
+        foreach ($r['results'] as $p) {
+            if (($p['object'] ?? '') === 'page') {
+                enregistrer_note($p, $base);
+                $vues[$p['id']] = true;
+            }
+        }
+        bd()->commit();
+        $demande['start_cursor'] = $r['next_cursor'] ?? null;
+    } while ($demande['start_cursor']);
+    if ($complete) {
+        foreach (requete('SELECT id FROM fil_notes WHERE modifie < ?', [$debut - 120])->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            if (!isset($vues[$id])) {
+                requete('DELETE FROM fil_notes WHERE id = ?', [$id]);
+            }
+        }
+        ecrire_reglage('notion_complete', (string) $debut);
+    }
+    ecrire_reglage('notion_derniere', (string) $debut);
+    flock($verrou, LOCK_UN);
+}
+
+function note_publique(array $n): array
+{
+    $liens = array_values(array_filter(json_decode($n['liens'], true) ?: []));
+    [$nom, $couleur, $symbole] = NOTION_TAGS[$n['tag']] ?? [$n['tag'] ?: 'À classer', '#53636F', '📄'];
+    return [
+        'id' => $n['id'], 'titre' => $n['titre'], 'tag' => $n['tag'], 'tagNom' => $nom, 'couleur' => $couleur,
+        'icone' => $n['icone'] ?: $symbole, 'image' => $n['image'], 'liens' => $liens,
+        'sites' => implode(', ', array_unique(array_map('nom_site', $liens))),
+        'cree' => (int) $n['cree'], 'modifie' => (int) $n['modifie'],
+        'notion' => 'https://www.notion.so/' . str_replace('-', '', $n['id']),
+    ];
+}
+
+function nom_site(string $url): string
+{
+    $h = preg_replace('~^(www|m|fr|amp)\.~', '', strtolower((string) parse_url($url, PHP_URL_HOST)));
+    return ['youtu.be' => 'YouTube', 'youtube.com' => 'YouTube', 'instagram.com' => 'Instagram', 'facebook.com' => 'Facebook', 'fb.watch' => 'Facebook', 'tiktok.com' => 'TikTok', 'vm.tiktok.com' => 'TikTok', 'pinterest.com' => 'Pinterest', 'pin.it' => 'Pinterest', 'marmiton.org' => 'Marmiton', 'amazon.fr' => 'Amazon'][$h] ?? $h;
+}
+
+function lister_notes(string $filtre, string $q, int $page): array
+{
+    if (lire_reglage('notion_jeton') === '') {
+        return ['connecte' => false];
+    }
+    $noms = array_keys(NOTION_TAGS);
+    $marques = implode(',', array_fill(0, count($noms), '?'));
+    if ($filtre === 'sans') {
+        [$ou, $v] = [['tag = ?'], ['']];
+    } elseif (isset(NOTION_TAGS[$filtre])) {
+        [$ou, $v] = [['tag = ?'], [$filtre]];
+    } else {
+        [$ou, $v] = [["tag IN ($marques)"], $noms];
+    }
+    foreach (preg_split('~\s+~u', normaliser($q), -1, PREG_SPLIT_NO_EMPTY) as $mot) {
+        $ou[] = "recherche LIKE ? ESCAPE '!'";
+        $v[] = '%' . strtr($mot, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    }
+    $lignes = requete('SELECT * FROM fil_notes WHERE ' . implode(' AND ', $ou) . ' ORDER BY cree DESC, id LIMIT ' . (NOTES_PAR_PAGE + 1) . ' OFFSET ' . $page * NOTES_PAR_PAGE, $v)->fetchAll();
+    $nombres = requete('SELECT tag, COUNT(*) FROM fil_notes GROUP BY tag')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $tags = [];
+    foreach (NOTION_TAGS as $id => [$nom, $couleur]) {
+        $tags[] = ['id' => $id, 'nom' => $nom, 'couleur' => $couleur, 'nombre' => (int) ($nombres[$id] ?? 0)];
+    }
+    $derniere = (int) lire_reglage('notion_derniere', '0');
+    return [
+        'connecte' => true, 'tags' => $tags, 'sansTag' => (int) ($nombres[''] ?? 0), 'nbLiens' => count(notion_base()['liens']),
+        'notes' => array_map('note_publique', array_slice($lignes, 0, NOTES_PAR_PAGE)), 'suite' => count($lignes) > NOTES_PAR_PAGE,
+        'derniere' => $derniere, 'perime' => time() - $derniere > 300,
+    ];
+}
+
+function note_requise(mixed $id): array
+{
+    return requete('SELECT * FROM fil_notes WHERE id = ?', [notion_id($id)])->fetch() ?: throw new ErreurUtilisateur('Cette note n\'est plus dans votre base.');
+}
+
+// --- Affichage d'une page ----------------------------------------------
+
+function lien_sur(string $url): string
+{
+    return preg_match('~^(https?://|mailto:|tel:)~i', $url) ? $url : (str_starts_with($url, '/') ? 'https://www.notion.so' . $url : '');
+}
+
+function ancre(string $url, string $html, string $classe = ''): string
+{
+    return '<a href="' . e($url) . '" target="_blank" rel="noopener noreferrer"' . ($classe ? " class=\"$classe\"" : '') . ">$html</a>";
+}
+
+function texte_riche(array $morceaux): string
+{
+    $r = '';
+    foreach ($morceaux as $m) {
+        $t = nl2br(e($m['plain_text'] ?? ''), false);
+        $url = lien_sur((string) ($m['href'] ?? ''));
+        if ($url !== '') {
+            $t = ancre($url, $t);
+        } elseif (empty($m['annotations']['code'])) {
+            $t = preg_replace_callback('~https?://[^\s<]+[^\s<.,;:!?)\]]~u', fn ($u) => '<a href="' . $u[0] . '" target="_blank" rel="noopener noreferrer">' . $u[0] . '</a>', $t) ?? $t;
+        }
+        foreach (['code' => 'code', 'bold' => 'strong', 'italic' => 'em', 'strikethrough' => 's', 'underline' => 'u'] as $a => $balise) {
+            if (!empty($m['annotations'][$a])) {
+                $t = "<$balise>$t</$balise>";
+            }
+        }
+        $r .= $t;
+    }
+    return $r;
+}
+
+function signet(string $url, string $legende = ''): string
+{
+    $url = lien_sur($url);
+    if ($url === '') {
+        return '';
+    }
+    $image = image_video($url);
+    return ancre($url, ($image ? '<img src="' . e($image) . '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '')
+        . '<span><strong>' . e(nom_site($url)) . '</strong><span>' . e($legende ?: couper_lien($url)) . '</span></span>', 'signet');
+}
+
+function couper_lien(string $url): string
+{
+    $u = preg_replace('~^https?://(www\.)?|[?#].*$~', '', $url);
+    return mb_strlen($u) > 70 ? mb_substr($u, 0, 70) . '…' : $u;
+}
+
+/** $reste limite le nombre de demandes à Notion pour les pages très imbriquées. */
+function rendre_blocs(string $parent, int $niveau, int &$reste): string
+{
+    $html = '';
+    $liste = '';
+    $curseur = null;
+    do {
+        if ($reste-- <= 0) {
+            return $html . ($liste ? "</$liste>" : '') . '<p><em>La suite est à lire dans Notion.</em></p>';
+        }
+        $r = notion('GET', "/blocks/$parent/children?page_size=100" . ($curseur ? '&start_cursor=' . rawurlencode($curseur) : ''));
+        foreach ($r['results'] as $b) {
+            $type = $b['type'];
+            $voulue = ['bulleted_list_item' => 'ul', 'numbered_list_item' => 'ol'][$type] ?? '';
+            if ($voulue !== $liste) {
+                $html .= ($liste ? "</$liste>" : '') . ($voulue ? "<$voulue>" : '');
+                $liste = $voulue;
+            }
+            $html .= rendre_bloc($b, $type, $niveau, $reste);
+        }
+        $curseur = $r['next_cursor'] ?? null;
+    } while ($curseur);
+    return $html . ($liste ? "</$liste>" : '');
+}
+
+function rendre_bloc(array $b, string $type, int $niveau, int &$reste): string
+{
+    $d = $b[$type] ?? [];
+    $t = texte_riche($d['rich_text'] ?? []);
+    $sous = '';
+    if (!empty($b['has_children']) && $niveau < 5 && !in_array($type, ['child_page', 'child_database', 'table'], true)) {
+        $sous = rendre_blocs($b['id'], $niveau + 1, $reste);
+    }
+    $fichier = (string) ($d['file']['url'] ?? $d['external']['url'] ?? '');
+    $legende = texte_riche($d['caption'] ?? []);
+    switch ($type) {
+        case 'paragraph':
+            return ($t !== '' ? "<p>$t</p>" : '') . ($sous ? "<div class=\"retrait\">$sous</div>" : '');
+        case 'heading_1':
+        case 'heading_2':
+        case 'heading_3':
+        case 'heading_4':
+            $n = min(4, (int) substr($type, -1) + 1);
+            return !empty($d['is_toggleable']) ? "<details><summary>$t</summary>$sous</details>" : "<h$n>$t</h$n>";
+        case 'bulleted_list_item':
+        case 'numbered_list_item':
+            return "<li>$t$sous</li>";
+        case 'to_do':
+            return '<label class="tache"><input type="checkbox" data-bloc="' . e($b['id']) . '"' . (!empty($d['checked']) ? ' checked' : '') . "><span>$t</span></label>" . ($sous ? "<div class=\"retrait\">$sous</div>" : '');
+        case 'toggle':
+            return "<details><summary>$t</summary>$sous</details>";
+        case 'quote':
+            return "<blockquote>$t$sous</blockquote>";
+        case 'callout':
+            return '<div class="encart">' . (($d['icon']['type'] ?? '') === 'emoji' ? '<span aria-hidden="true">' . e($d['icon']['emoji']) . '</span>' : '') . '<div>' . ($t !== '' ? "<p>$t</p>" : '') . "$sous</div></div>";
+        case 'code':
+            return '<pre><code>' . e(implode('', array_column($d['rich_text'] ?? [], 'plain_text'))) . '</code></pre>';
+        case 'equation':
+            return '<p><code>' . e((string) ($d['expression'] ?? '')) . '</code></p>';
+        case 'divider':
+            return '<hr>';
+        case 'image':
+            $fichier = image_sure($fichier, 'https://www.notion.so/');
+            return $fichier ? '<figure><img src="' . e($fichier) . '" alt="' . e(texte_brut($d['caption'] ?? [])) . '" loading="lazy" referrerpolicy="no-referrer">' . ($legende ? "<figcaption>$legende</figcaption>" : '') . '</figure>' : '';
+        case 'video':
+        case 'audio':
+            return ($d['type'] ?? '') === 'file' ? "<$type controls preload=\"metadata\" src=\"" . e($fichier) . "\"></$type>" : signet($fichier, texte_brut($d['caption'] ?? []));
+        case 'file':
+        case 'pdf':
+            return $fichier ? '<p>' . ancre($fichier, '📎 ' . e(($d['name'] ?? '') ?: 'Ouvrir le document')) . '</p>' : '';
+        case 'bookmark':
+        case 'embed':
+        case 'link_preview':
+            return signet((string) ($d['url'] ?? ''), texte_brut($d['caption'] ?? []));
+        case 'table':
+            $lignes = '';
+            $rang = 0;
+            if ($reste-- > 0) {
+                foreach (notion('GET', "/blocks/{$b['id']}/children?page_size=100")['results'] as $l) {
+                    $c = $rang++ === 0 && !empty($d['has_column_header']) ? 'th' : 'td';
+                    $lignes .= '<tr>' . implode('', array_map(fn ($x) => "<$c>" . texte_riche($x) . "</$c>", $l['table_row']['cells'] ?? [])) . '</tr>';
+                }
+            }
+            return "<table>$lignes</table>";
+        case 'child_page':
+        case 'child_database':
+            return '<p>' . ancre('https://www.notion.so/' . str_replace('-', '', $b['id']), '📄 ' . e(($d['title'] ?? '') ?: 'Page liée')) . '</p>';
+        default:
+            // Colonnes, blocs synchronisés… : on garde leur contenu.
+            return $t !== '' ? "<p>$t</p>$sous" : $sous;
+    }
+}
+
+function lire_note(mixed $id): array
+{
+    $n = note_requise($id);
+    @set_time_limit(120);
+    $reste = 40;
+    $html = rendre_blocs($n['id'], 0, $reste);
+    $p = note_publique($n);
+    // Les liens de la fiche déjà présents dans la page ne sont pas répétés.
+    $autres = array_filter($p['liens'], fn ($l) => !str_contains($html, e($l)));
+    return $p + ['html' => implode('', array_map('signet', $autres)) . $html, 'nbLiens' => count(notion_base()['liens'])];
+}
+
+// --- Modifications -----------------------------------------------------
+
+function morceaux_texte(string $t): array
+{
+    $r = [];
+    foreach (preg_split('~(https?://\S+)~u', $t, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $m) {
+        $url = preg_match('~^https?://~', $m) && strlen($m) < 1900;
+        foreach (mb_str_split($m, 1900) as $bout) {
+            $r[] = ['type' => 'text', 'text' => ['content' => $bout] + ($url ? ['link' => ['url' => $bout]] : [])];
+        }
+    }
+    return $r;
+}
+
+/** Une ligne = un bloc ; « - » fait une liste, « [] » une case à cocher, un lien seul un aperçu. */
+function blocs_depuis_texte(string $texte): array
+{
+    $blocs = [];
+    foreach (preg_split('~\R~u', mb_substr($texte, 0, 50000)) as $l) {
+        $l = trim($l);
+        if ($l === '') {
+            continue;
+        }
+        if (preg_match('~^https?://\S+$~', $l) && strlen($l) < 1900) {
+            $blocs[] = ['type' => 'bookmark', 'bookmark' => ['url' => $l]];
+            continue;
+        }
+        $type = 'paragraph';
+        $plus = [];
+        if (preg_match('~^\[( |x)?\]\s*(.+)$~iu', $l, $m)) {
+            [$type, $l, $plus] = ['to_do', $m[2], ['checked' => strtolower($m[1]) === 'x']];
+        } elseif (preg_match('~^[-•*]\s+(.+)$~u', $l, $m)) {
+            [$type, $l] = ['bulleted_list_item', $m[1]];
+        }
+        $blocs[] = ['type' => $type, $type => ['rich_text' => morceaux_texte($l)] + $plus];
+    }
+    return $blocs;
+}
+
+/** Traduit les champs reçus en propriétés Notion. Seuls les champs présents sont modifiés. */
+function proprietes_note(array $d, array $base): array
+{
+    $p = [];
+    if (array_key_exists('titre', $d)) {
+        $titre = is_string($d['titre']) ? trim(preg_replace('~\s+~u', ' ', $d['titre']) ?? '') : '';
+        if ($titre === '') {
+            throw new ErreurUtilisateur('Donnez un titre à la note.');
+        }
+        $p[$base['titre']] = ['title' => [['type' => 'text', 'text' => ['content' => mb_substr($titre, 0, 300)]]]];
+    }
+    if (array_key_exists('tag', $d)) {
+        if (!is_string($d['tag']) || !isset(NOTION_TAGS[$d['tag']])) {
+            throw new ErreurUtilisateur('Choisissez un tag.');
+        }
+        $p[$base['type']] = ['select' => ['name' => $base['tags'][$d['tag']] ?? $d['tag']]];
+    }
+    if (isset($d['liens']) && is_array($d['liens'])) {
+        foreach ($base['liens'] as $i => $nom) {
+            $l = is_string($d['liens'][$i] ?? null) ? trim($d['liens'][$i]) : '';
+            if ($l !== '' && !preg_match('~^https?://[^\s]+\.[^\s]+$~i', $l = preg_match('~^[a-z]+://~i', $l) ? $l : "https://$l")) {
+                throw new ErreurUtilisateur('Un des liens n\'est pas une adresse web valide.');
+            }
+            $p[$nom] = ['url' => $l === '' ? null : $l];
+        }
+    }
+    return $p;
+}
+
+function creer_note(array $d): array
+{
+    $base = notion_base();
+    $props = proprietes_note(['titre' => $d['titre'] ?? '', 'tag' => $d['tag'] ?? '', 'liens' => $d['liens'] ?? []], $base);
+    $blocs = blocs_depuis_texte(is_string($d['texte'] ?? null) ? $d['texte'] : '');
+    $p = notion('POST', '/pages', [
+        'parent' => ['type' => 'data_source_id', 'data_source_id' => $base['id']],
+        'icon' => ['type' => 'emoji', 'emoji' => NOTION_TAGS[$d['tag']][2]],
+        'properties' => $props,
+        'children' => array_slice($blocs, 0, 100),
+    ]);
+    enregistrer_note($p, $base);
+    ajouter_blocs($p['id'], array_slice($blocs, 100));
+    return note_publique(note_requise($p['id']));
+}
+
+function ajouter_blocs(string $id, array $blocs): void
+{
+    foreach (array_chunk($blocs, 100) as $lot) {
+        notion('PATCH', "/blocks/$id/children", ['children' => $lot]);
+    }
+}
+
+function modifier_note(array $d): array
+{
+    $n = note_requise($d['id'] ?? null);
+    $base = notion_base();
+    // Un titre inchangé n'est pas renvoyé : sa mise en forme éventuelle est gardée dans Notion.
+    if (($d['titre'] ?? null) === $n['titre']) {
+        unset($d['titre']);
+    }
+    $props = proprietes_note($d, $base);
+    if ($props) {
+        enregistrer_note(notion('PATCH', "/pages/{$n['id']}", ['properties' => $props]), $base);
+    }
+    return note_publique(note_requise($n['id']));
+}
+
+function completer_note(array $d): void
+{
+    $n = note_requise($d['id'] ?? null);
+    $blocs = blocs_depuis_texte(is_string($d['texte'] ?? null) ? $d['texte'] : '');
+    if (!$blocs) {
+        throw new ErreurUtilisateur('Écrivez le texte à ajouter.');
+    }
+    ajouter_blocs($n['id'], $blocs);
+}
+
+function jeter_note(array $d): void
+{
+    $n = note_requise($d['id'] ?? null);
+    notion('PATCH', "/pages/{$n['id']}", ['in_trash' => true]);
+    requete('DELETE FROM fil_notes WHERE id = ?', [$n['id']]);
+}
+
+function connecter_notion(array $d): void
+{
+    $jeton = is_string($d['jeton'] ?? null) ? trim($d['jeton']) : '';
+    if (!preg_match('~^[\w-]{20,300}$~', $jeton)) {
+        throw new ErreurUtilisateur('Cette clé n\'a pas la bonne forme. Copiez-la en entier depuis Notion.');
+    }
+    $base = trouver_base($jeton);
+    deconnecter_notion();
+    ecrire_reglage('notion_base', json_encode($base, JSON_UNESCAPED_UNICODE));
+    ecrire_reglage('notion_jeton', $jeton);
+}
+
+function deconnecter_notion(): void
+{
+    requete("DELETE FROM fil_reglages WHERE cle LIKE 'notion%'");
+    requete('DELETE FROM fil_notes');
+}

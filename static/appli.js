@@ -9,6 +9,9 @@
     retour: 'M15 5l-7 7 7 7',
     croix: 'M6 6l12 12M18 6L6 18',
     partage: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8',
+    plus: 'M12 5v14M5 12h14',
+    crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+    corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
   };
 
@@ -127,6 +130,12 @@
     document.querySelector('meta[name=theme-color]').content = sombre ? '#10181F' : '#E9EEF1';
   }
 
+  /** Passage entre les deux sections du site. */
+  function rubriques(active) {
+    const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, nom);
+    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'));
+  }
+
   // --- Mur -------------------------------------------------------------
 
   function tuile(a, une) {
@@ -229,6 +238,7 @@
     appli.replaceChildren(el('div', { classe: 'page' },
       el('header', { classe: 'entete' },
         el('div', {}, el('h1', {}, 'Mon fil'), mur.date),
+        rubriques('actus'),
         el('div', { classe: 'outils' },
           el('label', {}, el('span', { classe: 'cache' }, 'Rechercher'), champ),
           mur.releve,
@@ -291,7 +301,7 @@
 
   function quitter() {
     if (history.state?.interne) history.back();
-    else location.hash = '';
+    else location.hash = location.hash.startsWith('#note/') ? 'notes' : '';
   }
 
   async function ecranArticle(id) {
@@ -408,6 +418,11 @@
           etat.automatique
             ? el('p', { classe: 'discret' }, 'La relève automatique fonctionne.')
             : [el('p', { classe: 'discret' }, "La relève se fait à l'ouverture du site. Pour qu'elle ait lieu aussi en votre absence, créez une tâche Cron dans cPanel, toutes les 30 minutes, avec cette commande :"), el('p', { classe: 'commande' }, etat.commande)]),
+        el('section', { classe: 'panneau' },
+          el('h2', {}, 'Notes Notion'),
+          etat.notion
+            ? [el('p', {}, `Connecté à « ${etat.notion} ».`), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter Notion ? Vos pages restent dans Notion, seule la section Notes sera vidée ici.')) { notes.effacer(); agir('notion_deconnecter', {}); } } }, 'Déconnecter Notion'))]
+            : [el('p', {}, 'Affichez et gérez ici vos pages Notion, classées par tag.'), el('div', {}, el('button', { classe: 'principal', type: 'button', onclick: () => { location.hash = 'notes'; } }, 'Connecter Notion'))]),
         formulaire('Mot de passe', [
           champ('Mot de passe actuel', { type: 'password', name: 'ancien', required: true, autocomplete: 'current-password' }),
           champ('Nouveau mot de passe (10 caractères ou plus)', { type: 'password', name: 'nouveau', required: true, minlength: 10, autocomplete: 'new-password' })
@@ -421,14 +436,281 @@
     scrollTo(0, y);
   }
 
+  // --- Notes Notion ----------------------------------------------------
+
+  const notes = (() => {
+    let filtreNotes = 'tous';
+    let q = '';
+    let liste = [];
+    let infos = null;
+    let numeroPage = 0;
+    let numero = 0;
+    let hauteur = 0;
+    let vue = null;          // éléments de la section affichée, ou null ailleurs
+    let synchro = false;
+
+    addEventListener('scroll', () => { if (vue && location.hash === '#notes') hauteur = scrollY; }, { passive: true });
+
+    function illustration(n) {
+      const boite = el('div', { classe: 'vignette symbole', teinte: n.couleur });
+      const symbole = () => {
+        const s = n.icone.startsWith('https://') ? el('img', { classe: 'pictogramme', src: n.icone, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : el('span', { 'aria-hidden': 'true' }, n.icone);
+        boite.replaceChildren(s);
+      };
+      if (n.image) boite.append(el('img', { src: n.image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: symbole }));
+      else symbole();
+      return boite;
+    }
+
+    function tuileNote(n) {
+      const t = el('article', { classe: 'tuile note', teinte: n.couleur },
+        el('a', { href: '#note/' + n.id },
+          illustration(n),
+          el('div', { classe: 'corps' },
+            el('span', { classe: 'etiquette' }, n.tagNom),
+            el('h2', {}, n.titre),
+            el('p', { classe: 'pied' }, [n.sites, moment(n.cree)].filter(Boolean).join(', ')))));
+      if (!n.tag) {
+        const s = el('select', { 'aria-label': `Classer « ${n.titre} »`, onchange: async () => {
+          s.disabled = true;
+          try {
+            await api('note_modifier', {}, { id: n.id, tag: s.value });
+            avis(`Classé dans ${s.selectedOptions[0].textContent}.`);
+            liste = liste.filter((x) => x.id !== n.id);
+            t.remove();
+            const tag = infos.tags.find((x) => x.id === s.value);
+            tag.nombre++;
+            infos.sansTag--;
+            peindreTags();
+          } catch (x) { avis(x.message); s.value = ''; s.disabled = false; }
+        } }, el('option', { value: '' }, 'Classer dans…'), infos.tags.map((x) => el('option', { value: x.id }, x.nom)));
+        t.append(el('div', { classe: 'classer' }, s));
+      }
+      return t;
+    }
+
+    function peindreTags() {
+      const bouton = (id, nom, nombre, teinte) => el('button', { type: 'button', teinte, 'aria-pressed': String(filtreNotes === id), onclick: () => { filtreNotes = id; peindreTags(); charger(true); } }, nom, el('span', { classe: 'nombre' }, ` ${nombre}`));
+      vue.tags.replaceChildren(
+        bouton('tous', 'Tout', infos.tags.reduce((s, t) => s + t.nombre, 0)),
+        ...infos.tags.map((t) => bouton(t.id, t.nom, t.nombre, t.couleur)),
+        ...(infos.sansTag ? [bouton('sans', 'À classer', infos.sansTag)] : []));
+    }
+
+    function peindre(ajout = null) {
+      if (!vue) return;
+      peindreTags();
+      if (ajout) vue.grille.append(...ajout.map(tuileNote));
+      else vue.grille.replaceChildren(...liste.map(tuileNote));
+      const message = liste.length ? '' : synchro ? 'Lecture de votre base Notion en cours. La première fois, cela peut prendre une minute.' : q ? 'Aucune note ne correspond à cette recherche.' : 'Aucune note ici pour le moment.';
+      vue.message.textContent = message;
+      vue.message.hidden = !message;
+      vue.plus.hidden = !infos.suite;
+      vue.date.textContent = synchro ? 'Synchronisation avec Notion…' : infos.derniere ? `Synchronisé avec Notion à ${heure(infos.derniere)}` : '';
+      vue.releve.disabled = synchro;
+    }
+
+    async function charger(depuisLeDebut) {
+      const n = ++numero;
+      if (depuisLeDebut) numeroPage = 0;
+      try {
+        const d = await api('notes', { filtre: filtreNotes, q, page: numeroPage });
+        if (n !== numero) return;
+        if (!d.connecte) { infos = null; if (vue) ecranConnexion(); return; }
+        infos = d;
+        const connus = new Set(depuisLeDebut ? [] : liste.map((x) => x.id));
+        const recus = d.notes.filter((x) => !connus.has(x.id));
+        liste = depuisLeDebut ? recus : liste.concat(recus);
+        peindre(depuisLeDebut ? null : recus);
+      } catch (x) { avis(x.message); }
+    }
+
+    async function synchroniser(complete) {
+      if (synchro) return;
+      synchro = true;
+      peindre();
+      try { await api('notes_synchroniser', {}, { complete }); if (complete) avis('Notes synchronisées avec Notion.'); } catch (x) { avis(x.message); }
+      synchro = false;
+      // La liste n'est rechargée que si la lecture n'est pas en cours plus bas.
+      if (vue && scrollY > 400) { infos.derniere = Date.now() / 1000; peindreEtat(); } else if (vue) await charger(true); else liste = [];
+    }
+
+    function peindreEtat() {
+      vue.date.textContent = `Synchronisé avec Notion à ${heure(infos.derniere)}`;
+      vue.releve.disabled = false;
+    }
+
+    function entete(outils) {
+      const date = el('p', { classe: 'discret' });
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Notes'), date), rubriques('notes'), el('div', { classe: 'outils' }, outils))];
+    }
+
+    async function ecran() {
+      document.title = 'Notes, Mon fil';
+      let minuterie;
+      const champ = el('input', { type: 'search', placeholder: 'Rechercher', enterkeyhint: 'search', oninput: () => { clearTimeout(minuterie); minuterie = setTimeout(() => { q = champ.value.trim(); charger(true); }, 300); } });
+      champ.value = q;
+      const releve = el('button', { classe: 'carre', type: 'button', 'aria-label': 'Synchroniser avec Notion', title: 'Synchroniser', onclick: () => synchroniser(true) }, icone('releve'));
+      const [date, haut] = entete([
+        el('label', {}, el('span', { classe: 'cache' }, 'Rechercher dans les notes'), champ),
+        releve,
+        el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune')),
+        el('button', { classe: 'principal ajouter', type: 'button', onclick: () => fiche(null) }, icone('plus'), 'Note')
+      ]);
+      vue = {
+        date, releve,
+        tags: el('nav', { classe: 'filtres', 'aria-label': 'Tags' }),
+        grille: el('div', { classe: 'grille' }),
+        message: el('p', { classe: 'message', hidden: true }),
+        plus: el('button', { classe: 'secondaire plus', type: 'button', hidden: true, onclick: async () => { vue.plus.disabled = true; numeroPage++; await charger(false); if (vue) vue.plus.disabled = false; } }, 'Afficher plus de notes')
+      };
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, vue.tags, el('main', {}, vue.grille, vue.message), vue.plus));
+      if (liste.length && infos) { peindre(); scrollTo(0, hauteur); } else { scrollTo(0, 0); await charger(true); }
+      if (vue && infos?.perime && !synchro) { infos.perime = false; synchroniser(false); }
+    }
+
+    function ecranConnexion() {
+      vue = null;
+      const [, haut] = entete([]);
+      const lien = (href, t) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, t);
+      const f = formulaire('Connecter Notion', [
+        el('ol', { classe: 'etapes' },
+          el('li', {}, 'Ouvrez ', lien('https://app.notion.com/developers/connections', 'la page des connexions de Notion'), ' et créez une connexion interne nommée « Mon fil ».'),
+          el('li', {}, 'Laissez-lui le droit de lire, modifier et ajouter du contenu.'),
+          el('li', {}, "Dans l'onglet « Content access » (accès au contenu), ajoutez votre base de notes, et rien d'autre."),
+          el('li', {}, "Dans l'onglet « Configuration », copiez la clé d'accès, puis collez-la ici.")),
+        el('label', {}, "Clé d'accès Notion", el('input', { type: 'password', name: 'jeton', required: true, autocomplete: 'off', spellcheck: 'false' })),
+        el('p', { classe: 'discret' }, "Cette clé est gardée sur votre hébergement, dans le dossier « data ». Elle n'est ni affichée ni envoyée ailleurs qu'à Notion.")
+      ], 'Connecter', async (form) => {
+        await api('notion_connecter', {}, { jeton: form.jeton.value });
+        etat = await api('etat');
+        liste = [];
+        await ecran();
+      });
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, el('main', { classe: 'connexion' }, f)));
+    }
+
+    /** Fenêtre d'ajout (n absent) ou de modification d'une note. */
+    function fiche(n) {
+      const nbLiens = n ? n.nbLiens : infos.nbLiens;
+      const tagDepart = n ? n.tag : infos.tags.some((t) => t.id === filtreNotes) ? filtreNotes : '';
+      const tags = infos ? infos.tags : n.tags;
+      const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
+      const valider = el('button', { classe: 'principal' }, n ? 'Enregistrer' : 'Ajouter dans Notion');
+      const liens = [];
+      const zoneLiens = el('div', { classe: 'liens' });
+      const ajouterLien = (v = '') => {
+        const c = el('input', { type: 'text', inputmode: 'url', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: 'https://', 'aria-label': `Lien ${liens.length + 1}` });
+        c.value = v;
+        liens.push(c);
+        zoneLiens.append(c);
+        autre.hidden = liens.length >= nbLiens;
+        return c;
+      };
+      const autre = el('button', { classe: 'lien', type: 'button', onclick: () => ajouterLien().focus() }, 'Ajouter un autre lien');
+      if (nbLiens) (n?.liens.length ? n.liens : ['']).forEach((l) => ajouterLien(l));
+      const titre = el('input', { type: 'text', required: true, maxlength: 300 });
+      titre.value = n ? n.titre : '';
+      const texte = n ? null : el('textarea', { rows: 5 });
+      const choix = el('div', { classe: 'choix' }, tags.map((t) => el('label', { teinte: t.couleur }, el('input', { type: 'radio', name: 'tag', value: t.id, required: true, checked: t.id === tagDepart }), el('span', {}, t.nom))));
+      const form = el('form', { onsubmit: async (e) => {
+        e.preventDefault();
+        valider.disabled = true;
+        erreur.hidden = true;
+        const envoi = { titre: titre.value.trim(), tag: form.elements.tag.value, liens: liens.map((l) => l.value.trim()).filter(Boolean) };
+        // Des liens inchangés ne sont pas renvoyés : ils gardent leur place dans Notion.
+        if (n && envoi.liens.join('\n') === n.liens.join('\n')) delete envoi.liens;
+        try {
+          const recu = n ? await api('note_modifier', {}, { id: n.id, ...envoi }) : await api('note_creer', {}, { ...envoi, texte: texte.value });
+          fenetre.close();
+          liste = [];
+          hauteur = 0;
+          avis(n ? 'Note modifiée dans Notion.' : 'Note ajoutée dans Notion.');
+          if (n) lire(n.id); else if (vue) charger(true); else location.hash = 'note/' + recu.id;
+        } catch (x) { erreur.textContent = x.message; erreur.hidden = false; valider.disabled = false; }
+      } },
+        el('label', {}, 'Titre', titre),
+        el('fieldset', {}, el('legend', {}, 'Tag'), choix),
+        nbLiens ? el('div', { classe: 'champ' }, el('span', {}, 'Liens'), zoneLiens, autre) : null,
+        texte ? el('label', {}, 'Texte (facultatif)', texte) : null,
+        erreur, valider);
+      const fenetre = dialogue(n ? 'Modifier la note' : 'Nouvelle note', form);
+      if (!n) titre.focus();
+    }
+
+    function dialogue(titre, contenu) {
+      const d = el('dialog', { classe: 'partage large', 'aria-labelledby': 'titre-fenetre', onclose: () => d.remove() },
+        el('div', {}, el('div', { classe: 'partage-haut' }, el('h2', { id: 'titre-fenetre' }, titre), el('button', { classe: 'croix', type: 'button', 'aria-label': 'Fermer', onclick: () => d.close() }, icone('croix'))), contenu));
+      document.body.append(d);
+      d.showModal();
+      return d;
+    }
+
+    async function lire(id) {
+      vue = null;
+      document.title = 'Note, Mon fil';
+      const connue = liste.find((x) => x.id === id);
+      if (!appli.querySelector('.lecture')) appli.replaceChildren(el('div', { classe: 'page' }, el('p', { classe: 'message' }, connue ? `Ouverture de « ${connue.titre} »…` : 'Ouverture de la note…')));
+      let n;
+      try {
+        if (!infos) { const d = await api('notes', {}); if (d.connecte) infos = d; }
+        n = await api('note', { id });
+      } catch (x) { avis(x.message); if (location.hash === '#note/' + id) location.replace('#notes'); return; }
+      if (location.hash !== '#note/' + id) return;
+      document.title = n.titre;
+      const contenu = el('div', { classe: 'contenu' });
+      contenu.innerHTML = n.html; // construit et protégé par le serveur (inc/notion.php)
+      contenu.querySelectorAll('.signet img').forEach((i) => i.addEventListener('error', () => i.remove()));
+      contenu.querySelectorAll('input[data-bloc]').forEach((c) => c.addEventListener('change', async () => {
+        c.disabled = true;
+        try { await api('note_cocher', {}, { bloc: c.dataset.bloc, valeur: c.checked ? 1 : 0 }); } catch (x) { c.checked = !c.checked; avis(x.message); }
+        c.disabled = false;
+      }));
+      const texte = el('textarea', { rows: 3, required: true, 'aria-label': 'Texte à ajouter', placeholder: 'Ajouter du texte ou un lien à la fin de cette page' });
+      const bouton = el('button', { classe: 'secondaire' }, 'Ajouter à la page');
+      const completer = el('form', { classe: 'completer', onsubmit: async (e) => {
+        e.preventDefault();
+        bouton.disabled = true;
+        try { await api('note_completer', {}, { id, texte: texte.value }); texte.value = ''; avis('Texte ajouté dans Notion.'); const y = scrollY; await lire(id); scrollTo(0, y); } catch (x) { avis(x.message); bouton.disabled = false; }
+      } }, texte, bouton);
+      const jeter = async () => {
+        if (!confirm(`Mettre « ${n.titre} » à la corbeille de Notion ? Vous pourrez la récupérer depuis la corbeille, dans Notion.`)) return;
+        try { await api('note_corbeille', {}, { id }); liste = []; avis('Note mise à la corbeille de Notion.'); location.replace('#notes'); } catch (x) { avis(x.message); }
+      };
+      appli.replaceChildren(
+        el('div', { classe: 'barre' }, el('div', {},
+          el('button', { classe: 'principal retour', type: 'button', onclick: quitter }, icone('retour'), el('span', {}, 'Retour')),
+          el('button', { classe: 'carre petit', type: 'button', 'aria-label': 'Réduire le texte', onclick: () => changerTaille(-2) }, 'A'),
+          el('button', { classe: 'carre grand', type: 'button', 'aria-label': 'Agrandir le texte', onclick: () => changerTaille(2) }, 'A'),
+          el('button', { classe: 'carre accentue', type: 'button', 'aria-label': 'Modifier la note', title: 'Modifier', onclick: () => fiche(n) }, icone('crayon')))),
+        el('article', { classe: 'lecture', teinte: n.couleur },
+          el('div', { classe: 'texte' },
+            el('span', { classe: 'etiquette' }, n.tagNom),
+            el('h1', {}, n.titre),
+            el('p', { classe: 'discret' }, `Créée : ${moment(n.cree)}. Modifiée : ${moment(n.modifie)}.`),
+            contenu.childNodes.length ? contenu : el('p', { classe: 'discret' }, 'Cette page est vide.'),
+            completer,
+            el('div', { classe: 'suites' },
+              el('a', { classe: 'site', href: n.notion, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir dans Notion'),
+              el('button', { classe: 'site danger', type: 'button', onclick: jeter }, icone('corbeille'), 'Mettre à la corbeille')))));
+      scrollTo(0, 0);
+    }
+
+    return { ecran, lire, quitter() { vue = null; }, effacer() { liste = []; infos = null; } };
+  })();
+
   // --- Navigation ------------------------------------------------------
 
   function afficher() {
     document.querySelector('.partage')?.close();
+    notes.quitter();
     const h = location.hash.slice(1);
+    const n = h.match(/^note\/([0-9a-f-]{32,36})$/);
     const m = h.match(/^article\/(\d+)$/);
     if (m) ecranArticle(m[1]);
     else if (h === 'reglages') ecranReglages();
+    else if (h === 'notes') { mur = null; notes.ecran(); }
+    else if (n) { mur = null; notes.lire(n[1]); }
     else ecranMur();
   }
 
@@ -436,7 +718,7 @@
   history.scrollRestoration = 'manual';
   addEventListener('scroll', () => { if (mur && !/^#./.test(location.hash)) defilement = scrollY; }, { passive: true });
   addEventListener('hashchange', (e) => {
-    if (/^#./.test(location.hash) && !/#./.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
+    if (/^#./.test(location.hash) && location.hash !== '#notes' && /^[^#]*(#(notes)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
     afficher();
   });
 
