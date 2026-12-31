@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/inc/base.php';
 require __DIR__ . '/inc/flux.php';
 require __DIR__ . '/inc/notion.php';
+require __DIR__ . '/inc/videos.php';
 
 const PAR_PAGE = 41;
 
@@ -126,6 +127,12 @@ try {
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
             case 'notes':
                 repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(100000, (int) ($_GET['debut'] ?? 0)))));
+            case 'videos':
+                repondre(lister_videos((string) ($_GET['chaine'] ?? ''), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), !empty($_GET['courts']), max(0, min(100000, (int) ($_GET['debut'] ?? 0)))));
+            case 'chaines':
+                repondre(['chaines' => liste_chaines()]);
+            case 'video':
+                repondre(lire_video($_GET['id'] ?? null));
             case 'illustration':
                 repondre(etat_illustration());
             case 'vignette':
@@ -217,6 +224,18 @@ try {
             ecrire_reglage('mot_de_passe', password_hash((string) $d['nouveau'], PASSWORD_DEFAULT));
             requete('DELETE FROM fil_connexions WHERE jeton <> ?', [hash('sha256', $_COOKIE['monfil'])]);
             repondre(['message' => 'Mot de passe changé. Vos autres appareils devront se reconnecter.']);
+        case 'videos_relever':
+            if (!empty($d['force']) || videos_perimees()) {
+                relever_videos();
+            }
+            repondre([]);
+        case 'video_vue':
+            requete('UPDATE fil_videos SET vu = 1 WHERE id = ?', [is_string($d['id'] ?? null) ? $d['id'] : '']);
+            repondre([]);
+        case 'chaines_ajouter':
+            repondre(ajouter_chaines(mb_substr((string) (is_string($d['chaines'] ?? null) ? $d['chaines'] : ''), 0, 5000)));
+        case 'chaine_retirer':
+            repondre(retirer_chaine(is_string($d['id'] ?? null) ? $d['id'] : ''));
         case 'notion_connecter':
             connecter_notion($d);
             repondre([]);

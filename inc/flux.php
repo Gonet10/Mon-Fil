@@ -83,6 +83,7 @@ function telecharger(array $demandes): array
             if (!empty($d['modifie'])) {
                 $envoi[] = 'If-Modified-Since: ' . $d['modifie'];
             }
+            $envoi = array_merge($envoi, $d['entetes'] ?? []);
             curl_setopt_array($c, [
                 CURLOPT_RESOLVE => [$hote . ':' . $port . ':' . (str_contains($ip, ':') ? "[$ip]" : $ip)],
                 CURLOPT_CONNECTTIMEOUT => 8,
@@ -123,7 +124,7 @@ function telecharger(array $demandes): array
             $url = $demandes[$cle]['url'];
             $lieu = $entetes[$cle]['location'] ?? '';
             if (in_array($code, [301, 302, 303, 307, 308], true) && $lieu !== '') {
-                $suite[$cle] = ['url' => resoudre_lien($lieu, $url)] + $demandes[$cle];
+                $suite[$cle] = ['url' => resoudre_lien($lieu, $url)] + array_diff_key($demandes[$cle], ['entetes' => 1]);
             } else {
                 $echec = $codes[spl_object_id($c)] ?? CURLE_OK;
                 $erreur = '';

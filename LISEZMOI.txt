@@ -34,6 +34,10 @@ Les noms des menus cPanel peuvent varier légèrement.
    La clé d'accès est gardée dans « data » : ne partagez pas ce dossier.
    Pour la révoquer, supprimez la connexion « Mon fil » dans Notion.
 
+7. Section YouTube (facultatif)
+   Dans les réglages, encart « Chaînes YouTube », collez le nom (@…) ou l'adresse
+   de vos chaînes, une par ligne. Aucun compte ni clé n'est nécessaire.
+
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
 

@@ -115,6 +115,23 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .partage .discret { margin-bottom: 6px; overflow-wrap: anywhere; }
 .partage .secondaire { min-height: 50px; display: flex; align-items: center; justify-content: center; color: var(--encre); text-decoration: none; font-size: 17px; }
 
+/* YouTube */
+.option { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; margin: -8px 0 12px; width: fit-content; cursor: pointer; }
+.option input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+.vignette { position: relative; }
+.court { position: absolute; right: 8px; bottom: 8px; padding: 4px 10px; border-radius: 6px; background: rgba(0, 0, 0, .75); color: #FFFFFF; font-size: 14px; font-weight: 700; }
+.tuile.video.lu .vignette img { opacity: .55; }
+.ecran { width: 100%; max-width: 1080px; margin: 0 auto; aspect-ratio: 16 / 9; background: #000000; border-radius: 12px; overflow: hidden; }
+.ecran.haut { aspect-ratio: 9 / 16; width: auto; max-width: 100%; height: min(78vh, 720px); }
+.ecran > * { width: 100%; height: 100%; border: 0; padding: 0; display: block; }
+.ecran button { position: relative; background: none; cursor: pointer; }
+.ecran img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lecture-bouton { position: absolute; inset: 0; margin: auto; width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .7); color: #FFFFFF; }
+.lecture-bouton svg { width: 44px; height: 44px; fill: currentColor; }
+.texte .titre-video { font-size: clamp(25px, 2.6vw, 36px); }
+.chaines { width: 100%; display: flex; flex-direction: column; }
+.chaines > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding-left: 12px; border-left: 4px solid var(--teinte); margin-bottom: 6px; }
+
 /* Notes Notion */
 .rubriques { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--carte); border: 1px solid var(--trait); }
 .rubriques a { min-height: 40px; padding: 0 16px; border-radius: 7px; display: flex; align-items: center; color: var(--encre); font-weight: 700; text-decoration: none; }
@@ -208,3 +225,4 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
   .retour span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .retour { padding-right: 10px; }
 }
+@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1; justify-content: center; padding: 0 8px; } }

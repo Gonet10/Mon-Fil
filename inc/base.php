@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.12';
-const DATE_VERSION = '30 décembre 2026';
+const VERSION = '1.13';
+const DATE_VERSION = '31 décembre 2026';
 
 const DOSSIER_DATA = __DIR__ . '/../data';
 const FICHIER_CONFIG = DOSSIER_DATA . '/config.php';
@@ -75,6 +75,10 @@ function creer_tables(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_notes (id CHAR(36) PRIMARY KEY, titre TEXT NOT NULL, tag VARCHAR(100) NOT NULL, liens TEXT NOT NULL, image TEXT NOT NULL, icone TEXT NOT NULL, recherche TEXT NOT NULL, cree INT NOT NULL, modifie INT NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_vignettes (id CHAR(36) PRIMARY KEY, modifie INT NOT NULL, verifie INT NOT NULL, source VARCHAR(64) NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_cadres (id CHAR(36) PRIMARY KEY, image VARCHAR(16) NOT NULL, x INT NOT NULL, y INT NOT NULL, zoom INT NOT NULL)$fin");
+    // Les identifiants YouTube distinguent majuscules et minuscules, ce que MySQL ignore par défaut.
+    $exact = est_mysql($pdo) ? ' CHARACTER SET ascii COLLATE ascii_bin' : '';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS fil_chaines (id VARCHAR(24)$exact PRIMARY KEY, nom VARCHAR(120) NOT NULL, rang INT NOT NULL DEFAULT 0, derniere INT NOT NULL DEFAULT 0)$fin");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS fil_videos (id VARCHAR(16)$exact PRIMARY KEY, chaine VARCHAR(24)$exact NOT NULL, titre TEXT NOT NULL, texte TEXT NOT NULL, recherche TEXT NOT NULL, publie INT NOT NULL, court INT NOT NULL DEFAULT 0, vu INT NOT NULL DEFAULT 0)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_connexions (jeton CHAR(64) PRIMARY KEY, expire INT NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_essais (id $id, ip CHAR(64) NOT NULL, moment INT NOT NULL)$fin");
     // MySQL n'accepte pas IF NOT EXISTS sur un index : on ignore l'erreur s'il existe déjà.
@@ -171,7 +175,7 @@ function essayer_mot_de_passe(string $motDePasse): ?string
 
 function entetes_securite(): void
 {
-    header("Content-Security-Policy: default-src 'self'; img-src 'self' https: data:; media-src https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow');

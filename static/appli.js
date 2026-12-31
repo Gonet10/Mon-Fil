@@ -12,6 +12,7 @@
     plus: 'M12 5v14M5 12h14',
     photo: 'M4 7h3.500L9 4.500h6L16.500 7H20v12.500H4zM12 9.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 1 0 0-7',
     cadre: 'M7 3v14h14M3 7h14v14',
+    lecture: 'M8 5.500v13l11-6.500z',
     crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
@@ -132,10 +133,10 @@
     document.querySelector('meta[name=theme-color]').content = sombre ? '#10181F' : '#E9EEF1';
   }
 
-  /** Passage entre les deux sections du site. */
+  /** Passage entre les sections du site. */
   function rubriques(active) {
     const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, nom);
-    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'));
+    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'));
   }
 
   // --- Mur -------------------------------------------------------------
@@ -281,12 +282,12 @@
     const mobile = matchMedia('(pointer: coarse)').matches;
     const fenetre = el('dialog', { classe: 'partage', 'aria-labelledby': 'titre-partage', onclose: () => fenetre.remove(), onclick: (e) => { if (e.target === fenetre) fermer(); } },
       el('div', {},
-        el('div', { classe: 'partage-haut' }, el('h2', { id: 'titre-partage' }, "Partager l'article"), el('button', { classe: 'croix', type: 'button', 'aria-label': 'Fermer', onclick: fermer }, icone('croix'))),
+        el('div', { classe: 'partage-haut' }, el('h2', { id: 'titre-partage' }, a.video ? 'Partager la vidéo' : "Partager l'article"), el('button', { classe: 'croix', type: 'button', 'aria-label': 'Fermer', onclick: fermer }, icone('croix'))),
         el('p', { classe: 'discret' }, a.titre),
         choix('WhatsApp', `https://wa.me/?text=${message}`, true),
         // « ?& » est la forme comprise à la fois par iPhone et Android.
         mobile ? choix('SMS', `sms:?&body=${message}`) : null,
-        choix('E-mail', `mailto:?subject=${code(a.titre)}&body=${code(`Bonjour,\r\n\r\nCet article peut vous intéresser :\r\n${a.titre}\r\n${url}`)}`),
+        choix('E-mail', `mailto:?subject=${code(a.titre)}&body=${code(`Bonjour,\r\n\r\n${a.video ? 'Cette vidéo' : 'Cet article'} peut vous intéresser :\r\n${a.titre}\r\n${url}`)}`),
         bouton('Copier le lien', () => copier(url)),
         mobile && navigator.share ? bouton('Autre application', () => navigator.share({ title: a.titre, url }).catch(() => {})) : null));
     document.body.append(fenetre);
@@ -303,7 +304,7 @@
 
   function quitter() {
     if (history.state?.interne) history.back();
-    else location.hash = location.hash.startsWith('#note/') ? 'notes' : '';
+    else location.hash = location.hash.startsWith('#note/') ? 'notes' : location.hash.startsWith('#video/') ? 'youtube' : '';
   }
 
   async function ecranArticle(id) {
@@ -420,6 +421,7 @@
           etat.automatique
             ? el('p', { classe: 'discret' }, 'La relève automatique fonctionne.')
             : [el('p', { classe: 'discret' }, "La relève se fait à l'ouverture du site. Pour qu'elle ait lieu aussi en votre absence, créez une tâche Cron dans cPanel, toutes les 30 minutes, avec cette commande :"), el('p', { classe: 'commande' }, etat.commande)]),
+        videos.reglages(),
         el('section', { classe: 'panneau' },
           el('h2', {}, 'Notes Notion'),
           etat.notion
@@ -1057,18 +1059,196 @@
     return { ecran, lire, remplissage, quitter() { vue = null; }, effacer() { liste = []; infos = null; } };
   })();
 
+  // --- YouTube ---------------------------------------------------------
+
+  const videos = (() => {
+    let chaine = '';
+    let q = '';
+    let courts = memoire.lire('monfil-shorts') === '1';
+    let liste = [];
+    let infos = null;
+    let numero = 0;
+    let hauteur = 0;
+    let vue = null;
+    let releve = false;
+
+    addEventListener('scroll', () => { if (vue && location.hash === '#youtube') hauteur = scrollY; }, { passive: true });
+
+    const image = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+    function tuileVideo(v) {
+      return el('article', { classe: 'tuile video' + (v.vu ? ' lu' : ''), teinte: v.couleur },
+        el('a', { href: '#video/' + v.id },
+          el('div', { classe: 'vignette' }, el('img', { src: image(v.id), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }), v.court ? el('span', { classe: 'court' }, 'Short') : null),
+          el('div', { classe: 'corps' },
+            el('span', { classe: 'etiquette' }, v.chaine),
+            el('h2', {}, v.titre),
+            el('p', { classe: 'pied' }, `${moment(v.publie)}${v.vu ? ' · Déjà vue' : ''}`))));
+    }
+
+    function peindreFiltresVideos() {
+      const bouton = (id, nom, teinte) => el('button', { type: 'button', teinte, 'aria-pressed': String(chaine === id), onclick: () => { chaine = id; peindreFiltresVideos(); charger(true); } }, nom);
+      vue.filtres.replaceChildren(bouton('', 'Toutes'), ...infos.chaines.map((c) => bouton(c.id, c.nom, c.couleur)));
+    }
+
+    function peindre(ajout = null) {
+      if (!vue) return;
+      peindreFiltresVideos();
+      if (ajout) vue.grille.append(...ajout.map(tuileVideo));
+      else vue.grille.replaceChildren(...liste.map(tuileVideo));
+      const vide = !infos.chaines.length;
+      vue.accueil.hidden = !vide;
+      vue.filtres.hidden = vue.option.hidden = vide;
+      vue.message.textContent = liste.length || vide ? '' : releve ? 'Relève de vos chaînes en cours…' : q ? 'Aucune vidéo ne correspond à cette recherche.' : 'Aucune vidéo ici pour le moment.';
+      vue.message.hidden = !vue.message.textContent;
+      vue.plus.hidden = !infos.suite;
+      vue.date.textContent = releve ? 'Relève de vos chaînes…' : infos.derniere && !vide ? `Relevé à ${heure(infos.derniere)}` : '';
+      vue.releve.disabled = releve;
+    }
+
+    async function charger(depuisLeDebut) {
+      const n = ++numero;
+      try {
+        const d = await api('videos', { chaine, q, courts: courts ? 1 : '', debut: depuisLeDebut ? 0 : liste.length });
+        if (n !== numero) return;
+        infos = d;
+        if (chaine && !d.chaines.some((c) => c.id === chaine)) { chaine = ''; charger(true); return; }
+        const connues = new Set(depuisLeDebut ? [] : liste.map((x) => x.id));
+        const recues = d.videos.filter((x) => !connues.has(x.id));
+        liste = depuisLeDebut ? recues : liste.concat(recues);
+        peindre(depuisLeDebut ? null : recues);
+      } catch (x) { avis(x.message); }
+    }
+
+    async function relever(force) {
+      if (releve) return;
+      releve = true;
+      peindre();
+      try { await api('videos_relever', {}, { force: force ? 1 : 0 }); } catch (x) { avis(x.message); }
+      releve = false;
+      if (vue && (force || scrollY < 400)) await charger(true);
+      else if (vue) { infos.derniere = Date.now() / 1000; vue.date.textContent = `Relevé à ${heure(infos.derniere)}`; vue.releve.disabled = false; }
+      else liste = [];
+    }
+
+    async function ecran() {
+      document.title = 'YouTube, Mon fil';
+      let minuterie;
+      const champ = el('input', { type: 'search', placeholder: 'Rechercher', enterkeyhint: 'search', oninput: () => { clearTimeout(minuterie); minuterie = setTimeout(() => { q = champ.value.trim(); charger(true); }, 300); } });
+      champ.value = q;
+      const date = el('p', { classe: 'discret' });
+      const actualiser = el('button', { classe: 'carre', type: 'button', 'aria-label': 'Relever les chaînes', title: 'Actualiser', onclick: () => relever(true) }, icone('releve'));
+      const coche = el('input', { type: 'checkbox', checked: courts, onchange: () => { courts = coche.checked; memoire.ecrire('monfil-shorts', courts ? '1' : '0'); charger(true); } });
+      vue = {
+        date, releve: actualiser,
+        filtres: el('nav', { classe: 'filtres', 'aria-label': 'Chaînes' }),
+        option: el('label', { classe: 'option' }, coche, 'Afficher aussi les Shorts'),
+        grille: el('div', { classe: 'grille' }),
+        accueil: el('div', { classe: 'connexion', hidden: true }, formulaireChaines(() => charger(true))),
+        message: el('p', { classe: 'message', hidden: true }),
+        plus: el('button', { classe: 'secondaire plus', type: 'button', hidden: true, onclick: async () => { vue.plus.disabled = true; await charger(false); if (vue) vue.plus.disabled = false; } }, 'Afficher plus de vidéos')
+      };
+      appli.replaceChildren(el('div', { classe: 'page' },
+        el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'YouTube'), date), rubriques('videos'),
+          el('div', { classe: 'outils' },
+            el('label', {}, el('span', { classe: 'cache' }, 'Rechercher dans les vidéos'), champ),
+            actualiser,
+            el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune')))),
+        vue.filtres, vue.option, el('main', {}, vue.accueil, vue.grille, vue.message), vue.plus));
+      if (liste.length && infos) { peindre(); scrollTo(0, hauteur); } else { scrollTo(0, 0); await charger(true); }
+      if (vue && infos?.perime && !releve) { infos.perime = false; relever(false); }
+    }
+
+    /** Page d'une vidéo. Le lecteur YouTube n'est chargé qu'après un appui sur la lecture. */
+    async function lire(id) {
+      vue = null;
+      let v;
+      try { v = await api('video', { id }); } catch (x) { avis(x.message); if (location.hash === '#video/' + id) location.replace('#youtube'); return; }
+      if (location.hash !== '#video/' + id) return;
+      document.title = v.titre;
+      const adresse = v.court ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`;
+      const marquer = () => {
+        const x = liste.find((y) => y.id === v.id);
+        if (x) x.vu = 1;
+        if (!v.vu) { v.vu = 1; api('video_vue', {}, { id: v.id }).catch(() => {}); }
+      };
+      const cadre = el('div', { classe: 'ecran' + (v.court ? ' haut' : '') },
+        el('button', { type: 'button', 'aria-label': 'Lire la vidéo', onclick: () => {
+          marquer();
+          cadre.replaceChildren(el('iframe', { classe: 'lecteur', src: `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&playsinline=1&rel=0&hl=fr`, title: v.titre, allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture', allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin' }));
+        } }, el('img', { src: image(v.id), alt: '', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }), el('span', { classe: 'lecture-bouton' }, icone('lecture'))));
+      const texte = el('div', { classe: 'contenu' });
+      texte.innerHTML = v.html; // texte protégé par le serveur (inc/videos.php)
+      const partage = () => partager({ titre: v.titre, url: adresse, video: true });
+      appli.replaceChildren(
+        el('div', { classe: 'barre' }, el('div', {},
+          el('button', { classe: 'principal retour', type: 'button', onclick: quitter }, icone('retour'), el('span', {}, 'Retour')),
+          el('button', { classe: 'carre accentue', type: 'button', 'aria-label': 'Partager la vidéo', title: 'Partager', onclick: partage }, icone('partage')))),
+        el('article', { classe: 'lecture', teinte: v.couleur },
+          cadre,
+          el('div', { classe: 'texte' },
+            el('span', { classe: 'etiquette' }, v.chaine),
+            el('h1', { classe: 'titre-video' }, v.titre),
+            el('p', { classe: 'discret' }, `Publiée : ${moment(v.publie)}.`),
+            el('div', { classe: 'suites' },
+              el('a', { classe: 'site fort', href: adresse, target: '_blank', rel: 'noopener noreferrer', onclick: marquer }, 'Ouvrir dans YouTube'),
+              el('button', { classe: 'site', type: 'button', onclick: partage }, icone('partage'), 'Partager')),
+            v.html ? texte : null)));
+      scrollTo(0, 0);
+    }
+
+    function formulaireChaines(fini) {
+      const saisie = el('textarea', { rows: 4, required: true, autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: '@NomDeLaChaine' });
+      const f = formulaire('Suivre des chaînes YouTube', [
+        el('p', {}, "Collez le nom (@…) ou l'adresse des chaînes, une par ligne."),
+        el('label', {}, 'Chaînes', saisie)
+      ], 'Ajouter', async () => {
+        const d = await api('chaines_ajouter', {}, { chaines: saisie.value });
+        liste = [];
+        saisie.value = d.refusees.join('\n');
+        fini(d.chaines);
+        avis(d.message);
+        if (d.refusees.length) throw new Error(`Introuvable : ${d.refusees.join(', ')}. Vérifiez le nom, ou collez l'adresse complète de la chaîne.`);
+      });
+      return f;
+    }
+
+    /** Encart des réglages : chaînes suivies, ajout et retrait. */
+    function reglages() {
+      const rangs = el('div', { classe: 'chaines' });
+      const peindreChaines = (chaines) => {
+        rangs.replaceChildren(...(chaines.length ? chaines.map((c) => el('div', { teinte: c.couleur }, el('span', {}, c.nom, c.muette ? el('small', {}, ' Ne répond plus depuis deux jours.') : null),
+          el('button', { classe: 'croix', type: 'button', 'aria-label': `Ne plus suivre ${c.nom}`, onclick: async () => {
+            if (!confirm(`Ne plus suivre « ${c.nom} » ? Votre abonnement YouTube ne change pas.`)) return;
+            try { const d = await api('chaine_retirer', {}, { id: c.id }); liste = []; peindreChaines(d.chaines); } catch (x) { avis(x.message); }
+          } }, icone('croix')))) : [el('p', { classe: 'discret' }, 'Aucune chaîne suivie pour le moment.')]));
+      };
+      api('chaines').then((d) => peindreChaines(d.chaines)).catch((x) => avis(x.message));
+      const f = formulaireChaines(peindreChaines);
+      f.querySelector('h2').after(rangs);
+      f.querySelector('h2').textContent = 'Chaînes YouTube';
+      return f;
+    }
+
+    return { ecran, lire, reglages, quitter() { vue = null; } };
+  })();
+
   // --- Navigation ------------------------------------------------------
 
   function afficher() {
     document.querySelector('.partage')?.close();
     notes.quitter();
+    videos.quitter();
     const h = location.hash.slice(1);
     const n = h.match(/^note\/([0-9a-f-]{32,36})$/);
+    const v = h.match(/^video\/([\w-]{11})$/);
     const m = h.match(/^article\/(\d+)$/);
     if (m) ecranArticle(m[1]);
     else if (h === 'reglages') ecranReglages();
     else if (h === 'notes') { mur = null; notes.ecran(); }
     else if (n) { mur = null; notes.lire(n[1]); }
+    else if (h === 'youtube') { mur = null; videos.ecran(); }
+    else if (v) { mur = null; videos.lire(v[1]); }
     else ecranMur();
   }
 
@@ -1076,7 +1256,7 @@
   history.scrollRestoration = 'manual';
   addEventListener('scroll', () => { if (mur && !/^#./.test(location.hash)) defilement = scrollY; }, { passive: true });
   addEventListener('hashchange', (e) => {
-    if (/^#./.test(location.hash) && location.hash !== '#notes' && /^[^#]*(#(notes)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
+    if (/^#./.test(location.hash) && !['#notes', '#youtube'].includes(location.hash) && /^[^#]*(#(notes|youtube)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
     afficher();
   });
 
@@ -1086,7 +1266,7 @@
     if (document.hidden || releveEnCours) return;
     try {
       const d = await api('etat');
-      if (d.version !== versionOuverte && location.hash !== '#reglages' && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('textarea, input[type=password]')].some((t) => t.value.trim())) {
+      if (d.version !== versionOuverte && location.hash !== '#reglages' && !document.querySelector('dialog[open], .lecteur') && ![...document.querySelectorAll('textarea, input[type=password]')].some((t) => t.value.trim())) {
         // Le site a été mis à jour : la page se recharge, sauf si une saisie est en cours.
         location.reload();
         return;
