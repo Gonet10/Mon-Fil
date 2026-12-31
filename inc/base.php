@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.15';
+const VERSION = '1.16';
 const DATE_VERSION = '31 décembre 2026';
 
 const DOSSIER_DATA = __DIR__ . '/../data';
@@ -176,7 +176,7 @@ function essayer_mot_de_passe(string $motDePasse): ?string
 
 function entetes_securite(): void
 {
-    header("Content-Security-Policy: default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com https://embed.windy.com https://webcams.windy.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow');

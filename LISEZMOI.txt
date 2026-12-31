@@ -46,6 +46,10 @@ Les noms des menus cPanel peuvent varier légèrement.
    Réglages, encart « Notes Notion » : l'identifiant de compte et la clé Cloudflare
    sont gardés dans « data ». « Déconnecter l'IA » les efface de votre site.
 
+10. Section Météo
+   Ouvrez « Météo » et indiquez votre commune : prévisions et carte ne demandent
+   aucune clé. Les webcams demandent une clé gratuite de Windy, gardée dans « data ».
+
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
 

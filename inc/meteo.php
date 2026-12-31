@@ -1,0 +1,169 @@
+<?php
+// Section Météo : prévisions Open-Meteo, carte et webcams Windy.
+declare(strict_types=1);
+
+const WEBCAMS_RAYON = 60;   // km autour du lieu choisi
+const WEBCAMS_MAX = 12;
+
+/** Lit une adresse qui répond en JSON ; renvoie [code, données]. */
+function lire_json(string $url, array $entetes = []): array
+{
+    $r = telecharger([['url' => $url, 'entetes' => $entetes]])[0];
+    $d = json_decode($r['corps'], true);
+    return [$r['code'], is_array($d) ? $d : null];
+}
+
+function lieu_meteo(): ?array
+{
+    $l = json_decode(lire_reglage('meteo_lieu', ''), true);
+    return is_array($l) ? $l : null;
+}
+
+function chercher_lieux(string $q): array
+{
+    if (mb_strlen(trim($q)) < 2) {
+        return ['lieux' => []];
+    }
+    [$code, $d] = lire_json((config()['geocodage'] ?? 'https://geocoding-api.open-meteo.com') . '/v1/search?' . http_build_query(['name' => trim($q), 'count' => 8, 'language' => 'fr', 'countryCode' => 'FR']));
+    if ($code !== 200) {
+        throw new ErreurUtilisateur('La recherche de communes ne répond pas. Réessayez dans un instant.');
+    }
+    return ['lieux' => array_map(fn ($l) => ['nom' => (string) ($l['name'] ?? ''), 'detail' => implode(', ', array_filter([$l['postcodes'][0] ?? '', $l['admin2'] ?? ''])), 'lat' => (float) ($l['latitude'] ?? 0), 'lon' => (float) ($l['longitude'] ?? 0)], $d['results'] ?? [])];
+}
+
+function choisir_lieu(array $d): void
+{
+    $lat = is_numeric($d['lat'] ?? null) ? (float) $d['lat'] : 999;
+    $lon = is_numeric($d['lon'] ?? null) ? (float) $d['lon'] : 999;
+    if (abs($lat) > 85 || abs($lon) > 180) {
+        throw new ErreurUtilisateur('Lieu inconnu.');
+    }
+    ecrire_reglage('meteo_lieu', json_encode(['nom' => texte_requis($d, 'nom', 80), 'lat' => round($lat, 4), 'lon' => round($lon, 4)], JSON_UNESCAPED_UNICODE));
+    requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_choix', 'meteo_images')");
+}
+
+/** Prévisions gardées 20 minutes ; en cas de panne, les dernières connues restent affichées. */
+function previsions(bool $force): array
+{
+    $lieu = lieu_meteo();
+    if (!$lieu) {
+        return ['lieu' => null];
+    }
+    $garde = json_decode(lire_reglage('meteo_previsions', ''), true);
+    $age = is_array($garde) ? time() - $garde['le'] : PHP_INT_MAX;
+    if ($age > 1200 || ($force && $age > 30)) {
+        [$code, $d] = lire_json((config()['openmeteo'] ?? 'https://api.open-meteo.com') . '/v1/forecast?' . http_build_query([
+            'latitude' => $lieu['lat'], 'longitude' => $lieu['lon'], 'timezone' => 'Europe/Paris', 'forecast_days' => 5,
+            'current' => 'temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m,wind_direction_10m',
+            'daily' => 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max,sunrise,sunset',
+        ]));
+        $c = $d['current'] ?? null;
+        $j = $d['daily'] ?? null;
+        if ($code === 200 && is_array($c) && isset($j['time'])) {
+            $jours = [];
+            foreach ($j['time'] as $i => $date) {
+                $jours[] = [
+                    'date' => $date, 'code' => (int) ($j['weather_code'][$i] ?? 3), 'min' => (int) round($j['temperature_2m_min'][$i] ?? 0), 'max' => (int) round($j['temperature_2m_max'][$i] ?? 0),
+                    'pluie' => isset($j['precipitation_probability_max'][$i]) ? (int) $j['precipitation_probability_max'][$i] : null, 'mm' => round((float) ($j['precipitation_sum'][$i] ?? 0), 1), 'rafales' => (int) round($j['wind_gusts_10m_max'][$i] ?? 0),
+                    'lever' => substr((string) ($j['sunrise'][$i] ?? ''), 11, 5), 'coucher' => substr((string) ($j['sunset'][$i] ?? ''), 11, 5),
+                ];
+            }
+            $garde = ['le' => time(), 'jours' => $jours, 'actuel' => [
+                'code' => (int) ($c['weather_code'] ?? 3), 'jour' => (int) ($c['is_day'] ?? 1), 'temperature' => (int) round($c['temperature_2m'] ?? 0), 'ressenti' => (int) round($c['apparent_temperature'] ?? 0),
+                'humidite' => (int) ($c['relative_humidity_2m'] ?? 0), 'vent' => (int) round($c['wind_speed_10m'] ?? 0), 'direction' => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][(int) round(($c['wind_direction_10m'] ?? 0) / 45) % 8],
+            ]];
+            ecrire_reglage('meteo_previsions', json_encode($garde));
+        } elseif (!is_array($garde)) {
+            throw new ErreurUtilisateur('Open-Meteo ne répond pas. Réessayez dans un instant.');
+        }
+    }
+    return ['lieu' => $lieu] + $garde;
+}
+
+// --- Webcams -----------------------------------------------------------
+
+function windy(array $demande, ?string $cle = null): array
+{
+    [$code, $d] = lire_json((config()['windy'] ?? 'https://api.windy.com') . '/webcams/api/v3/webcams?' . http_build_query($demande + ['include' => 'images,location,player,urls', 'lang' => 'fr']), ['x-windy-api-key: ' . ($cle ?? lire_reglage('windy_cle'))]);
+    if ($code === 200 && is_array($d)) {
+        return $d['webcams'] ?? [];
+    }
+    error_log("Mon fil, webcams Windy : $code " . json_encode($d));
+    throw new ErreurUtilisateur(in_array($code, [401, 403], true) ? 'Windy refuse la clé. Vérifiez-la ; une clé toute neuve met parfois quelques minutes à fonctionner.' : ($code === 429 ? 'Windy reçoit trop de demandes. Réessayez dans quelques minutes.' : 'Windy ne répond pas. Réessayez dans un instant.'));
+}
+
+function webcam_publique(array $w, array $lieu): array
+{
+    $lat = deg2rad((float) ($w['location']['latitude'] ?? $lieu['lat']));
+    $lon = deg2rad((float) ($w['location']['longitude'] ?? $lieu['lon']));
+    $a = sin(($lat - deg2rad($lieu['lat'])) / 2) ** 2 + cos($lat) * cos(deg2rad($lieu['lat'])) * sin(($lon - deg2rad($lieu['lon'])) / 2) ** 2;
+    $sur = fn (mixed $u): string => is_string($u) && preg_match('~^https://([\w-]+\.)*windy\.com/~', $u) ? $u : '';
+    $lecteur = is_array($w['player'] ?? null) ? $w['player'] : [];
+    return [
+        'id' => (int) $w['webcamId'], 'titre' => (string) ($w['title'] ?? 'Webcam'), 'ville' => (string) ($w['location']['city'] ?? ''), 'distance' => (int) round(12742 * asin(min(1, sqrt($a)))),
+        'image' => $sur($w['images']['current']['preview'] ?? ''), 'le' => (int) strtotime((string) ($w['lastUpdatedOn'] ?? '')), 'lecteur' => $sur($lecteur['day'] ?? ''),
+        'page' => $sur($w['urls']['detail'] ?? '') ?: 'https://www.windy.com/webcams/' . (int) $w['webcamId'],
+    ];
+}
+
+function lieu_requis(): array
+{
+    return lieu_meteo() ?? throw new ErreurUtilisateur('Choisissez d\'abord votre commune.');
+}
+
+/** Webcams autour du lieu, les plus proches d'abord. */
+function webcams_proches(?string $cle = null): array
+{
+    $lieu = lieu_requis();
+    $l = array_map(fn ($w) => webcam_publique($w, $lieu), array_filter(windy(['nearby' => "{$lieu['lat']},{$lieu['lon']}," . WEBCAMS_RAYON, 'limit' => 50], $cle), fn ($w) => ($w['status'] ?? 'active') === 'active'));
+    usort($l, fn ($a, $b) => $a['distance'] <=> $b['distance']);
+    return $l;
+}
+
+function connecter_windy(array $d): void
+{
+    $cle = is_string($d['cle'] ?? null) ? trim($d['cle']) : '';
+    if (!preg_match('~^[\w-]{20,120}$~', $cle)) {
+        throw new ErreurUtilisateur('Cette clé n\'a pas la bonne forme. Copiez-la en entier depuis Windy.');
+    }
+    $proches = webcams_proches($cle);
+    ecrire_reglage('windy_cle', $cle);
+    ecrire_reglage('meteo_choix', json_encode(array_column(array_slice($proches, 0, 4), 'id')));
+    requete("DELETE FROM fil_reglages WHERE cle = 'meteo_images'");
+}
+
+function webcams_choisies(): array
+{
+    if (lire_reglage('windy_cle') === '') {
+        return ['connecte' => false, 'webcams' => []];
+    }
+    $lieu = lieu_requis();
+    $choix = json_decode(lire_reglage('meteo_choix', ''), true);
+    if (!is_array($choix)) {
+        $choix = array_column(array_slice(webcams_proches(), 0, 4), 'id');
+        ecrire_reglage('meteo_choix', json_encode($choix));
+    }
+    // Les adresses d'images de Windy expirent au bout de 10 minutes.
+    $garde = json_decode(lire_reglage('meteo_images', ''), true);
+    if ($choix && (!is_array($garde) || time() - $garde['le'] > 240)) {
+        $l = array_column(array_map(fn ($w) => webcam_publique($w, $lieu), windy(['webcamIds' => implode(',', $choix), 'limit' => 50])), null, 'id');
+        $garde = ['le' => time(), 'webcams' => array_values(array_filter(array_map(fn ($id) => $l[$id] ?? null, $choix)))];
+        ecrire_reglage('meteo_images', json_encode($garde, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+    return ['connecte' => true, 'webcams' => $choix ? $garde['webcams'] : []];
+}
+
+function choisir_webcams(array $d): void
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', is_array($d['ids'] ?? null) ? $d['ids'] : []))));
+    if (count($ids) > WEBCAMS_MAX) {
+        throw new ErreurUtilisateur('Choisissez ' . WEBCAMS_MAX . ' webcams au plus.');
+    }
+    ecrire_reglage('meteo_choix', json_encode($ids));
+    requete("DELETE FROM fil_reglages WHERE cle = 'meteo_images'");
+}
+
+function deconnecter_windy(): void
+{
+    requete("DELETE FROM fil_reglages WHERE cle IN ('windy_cle', 'meteo_choix', 'meteo_images')");
+}

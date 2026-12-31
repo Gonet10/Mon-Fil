@@ -136,7 +136,7 @@
   /** Passage entre les sections du site. */
   function rubriques(active) {
     const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, nom);
-    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'), lien('sport', 'Sport', '#sport'));
+    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'), lien('sport', 'Sport', '#sport'), lien('meteo', 'Météo', '#meteo'));
   }
 
   // --- Mur -------------------------------------------------------------
@@ -422,6 +422,7 @@
             ? el('p', { classe: 'discret' }, 'La relève automatique fonctionne.')
             : [el('p', { classe: 'discret' }, "La relève se fait à l'ouverture du site. Pour qu'elle ait lieu aussi en votre absence, créez une tâche Cron dans cPanel, toutes les 30 minutes, avec cette commande :"), el('p', { classe: 'commande' }, etat.commande)]),
         videos.reglages(),
+        etat.webcams ? el('section', { classe: 'panneau' }, el('h2', {}, 'Webcams'), el('p', {}, 'Connecté à Windy.'), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter les webcams Windy ? La carte et les prévisions restent.')) agir('webcams_deconnecter', {}); } }, 'Déconnecter'))) : null,
         etat.football ? el('section', { classe: 'panneau' }, el('h2', {}, 'Sport'), el('p', {}, 'Connecté à football-data.org.'), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter football-data.org ? La section Sport sera vidée.')) agir('football_deconnecter', {}); } }, 'Déconnecter'))) : null,
         el('section', { classe: 'panneau' },
           el('h2', {}, 'Notes Notion'),
@@ -1421,6 +1422,197 @@
     return { ecran, quitter() { vue = null; clearInterval(minuterie); } };
   })();
 
+  // --- Météo -----------------------------------------------------------
+
+  const meteo = (() => {
+    const COUCHES = [['radar', 'Radar'], ['rain', 'Pluie'], ['wind', 'Vent'], ['temp', 'Température'], ['clouds', 'Nuages']];
+    const NUAGE = 'M14 36h21a8 8 0 0 0 .8-16A11 11 0 0 0 15 22.500 6.800 6.800 0 0 0 14 36z';
+    const HAUT = 'M14 30h21a7.500 7.500 0 0 0 .8-15A11 11 0 0 0 15 17.500 6.300 6.300 0 0 0 14 30z';
+    const DESSINS = {
+      soleil: 'M24 15a9 9 0 1 0 0 18a9 9 0 1 0 0-18M24 5v4M24 39v4M5 24h4M39 24h4M10.500 10.500l3 3M34.500 34.500l3 3M37.500 10.500l-3 3M13.500 34.500l-3 3',
+      lune: 'M38 28.500A15.500 15.500 0 1 1 19.500 10a12.500 12.500 0 0 0 18.500 18.500z',
+      eclaircies: 'M15 38h20a7.500 7.500 0 0 0 .8-15A10.500 10.500 0 0 0 16 25.500 6.400 6.400 0 0 0 15 38zM11 21a7 7 0 0 1 11.500-7.500M17 4v3M5 9l2.200 2.200M2.500 19h3M27 9l-2 2',
+      nuage: NUAGE,
+      brouillard: 'M14 26h21a7 7 0 0 0 .8-14A11 11 0 0 0 15 14.500 6 6 0 0 0 14 26zM9 33h30M13 40h22',
+      pluie: HAUT + 'M16 36l-2 6M25 36l-2 6M34 36l-2 6',
+      neige: HAUT + 'M15 37v.1M24 40v.1M33 37v.1M19.500 43v.1M28.500 43v.1',
+      orage: HAUT + 'M26 32l-6 7h7l-4 6'
+    };
+    const temps = (code, jour = 1) => {
+      if (code === 0) return [jour ? 'Ensoleillé' : 'Ciel dégagé', jour ? 'soleil' : 'lune'];
+      if (code <= 2) return ['Éclaircies', jour ? 'eclaircies' : 'nuage'];
+      if (code === 3) return ['Couvert', 'nuage'];
+      if (code <= 48) return ['Brouillard', 'brouillard'];
+      if (code <= 57) return ['Bruine', 'pluie'];
+      if (code <= 67) return [code >= 66 ? 'Pluie verglaçante' : code === 61 ? 'Pluie faible' : code === 65 ? 'Forte pluie' : 'Pluie', 'pluie'];
+      if (code <= 77) return ['Neige', 'neige'];
+      if (code <= 82) return ['Averses', 'pluie'];
+      if (code <= 86) return ['Averses de neige', 'neige'];
+      return ['Orage', 'orage'];
+    };
+    let couche = COUCHES.some(([id]) => id === memoire.lire('monfil-couche')) ? memoire.lire('monfil-couche') : 'radar';
+    let vue = null;
+    let dernier = null;
+    let minuterie;
+
+    function dessin(nom, taille) {
+      const x = document.createElementNS(NS, 'svg');
+      for (const [k, v] of Object.entries({ width: taille, height: taille, viewBox: '0 0 48 48', fill: 'none', stroke: 'currentColor', 'stroke-width': taille > 50 ? 2.4 : 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) x.setAttribute(k, v);
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', DESSINS[nom]);
+      x.append(p);
+      return x;
+    }
+
+    function adresseCarte(lieu) {
+      const p = new URLSearchParams({ type: 'map', location: 'coordinates', metricRain: 'mm', metricTemp: '°C', metricWind: 'km/h', zoom: matchMedia('(max-width: 700px)').matches ? 8 : 9, overlay: couche, product: couche === 'radar' ? 'radar' : 'ecmwf', level: 'surface', lat: lieu.lat, lon: lieu.lon, detailLat: lieu.lat, detailLon: lieu.lon, marker: 'true', message: 'true', calendar: 'now' });
+      return 'https://embed.windy.com/embed2.html?' + p;
+    }
+
+    function peindreCarte(lieu) {
+      const boutons = el('div', { classe: 'filtres', role: 'group', 'aria-label': 'Affichage de la carte' });
+      const cadre = el('div', { classe: 'carte-windy' });
+      const montrer = () => {
+        boutons.replaceChildren(...COUCHES.map(([id, nom]) => el('button', { type: 'button', 'aria-pressed': String(id === couche), onclick: () => { if (id === couche) return; couche = id; memoire.ecrire('monfil-couche', id); montrer(); } }, nom)));
+        cadre.replaceChildren(el('iframe', { src: adresseCarte(lieu), title: 'Carte météo Windy', referrerpolicy: 'strict-origin-when-cross-origin', allowfullscreen: '' }));
+      };
+      montrer();
+      return [boutons, cadre];
+    }
+
+    function peindrePrevisions(d) {
+      const a = d.actuel;
+      const [nom, image] = temps(a.code, a.jour);
+      const jour = (x) => { const [y, m, j] = x.split('-').map(Number); return new Intl.DateTimeFormat('fr-FR', { weekday: 'long' }).format(new Date(y, m - 1, j)); };
+      const h = (x) => x.replace(/^0/, '').replace(':', ' h ');
+      const info = (t, v) => el('div', {}, el('span', {}, t), el('strong', {}, v));
+      vue.date.textContent = `${d.lieu.nom}, relevé à ${heure(d.le)}`;
+      vue.previsions.replaceChildren(
+        el('div', { classe: 'maintenant' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))),
+        el('div', { classe: 'mesures' }, info('Vent', `${a.direction} ${a.vent} km/h`), info('Humidité', `${a.humidite} %`), info('Coucher', h(d.jours[0].coucher))),
+        el('h2', {}, 'Les 5 prochains jours'),
+        el('ul', { classe: 'jours-meteo' }, d.jours.map((j, i) => {
+          const [t, im] = temps(j.code);
+          return el('li', {}, el('strong', {}, i ? jour(j.date) : "Aujourd'hui"), dessin(im, 38),
+            el('span', {}, t, el('small', {}, j.pluie === null ? `Pluie ${String(j.mm).replace('.', ',')}\u00a0mm` : `Pluie ${j.pluie}\u00a0%`), el('small', {}, `Rafales ${j.rafales}\u00a0km/h`)),
+            el('span', { classe: 'extremes' }, el('span', { title: 'Minimum' }, `${j.min}°`), ' ', el('strong', { title: 'Maximum' }, `${j.max}°`)));
+        })));
+    }
+
+    function ouvrirWebcam(w) {
+      const f = dialogue(w.titre, [
+        w.lecteur ? el('div', { classe: 'ecran' }, el('iframe', { src: w.lecteur, title: w.titre, allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin' })) : el('img', { classe: 'webcam-image', src: w.image, alt: '' }),
+        el('p', { classe: 'discret' }, 'Images des dernières 24 heures.'),
+        el('a', { classe: 'site', href: w.page, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir sur Windy')]);
+      f.classList.add('tres-large');
+    }
+
+    function dialogue(titre, contenu) {
+      const d = el('dialog', { classe: 'partage large', 'aria-label': titre, onclose: () => d.remove() },
+        el('div', {}, el('div', { classe: 'partage-haut' }, el('h2', {}, titre), el('button', { classe: 'croix', type: 'button', 'aria-label': 'Fermer', onclick: () => d.close() }, icone('croix'))), contenu));
+      document.body.append(d);
+      d.showModal();
+      return d;
+    }
+
+    async function choisirWebcams() {
+      let d;
+      try { d = await api('webcams_proches'); } catch (x) { avis(x.message); return; }
+      const coches = d.webcams.map((w) => el('label', { classe: 'case' }, el('input', { type: 'checkbox', value: String(w.id), checked: d.choix.includes(w.id) }), w.image ? el('img', { src: w.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null, el('span', {}, w.titre, el('small', {}, `${w.distance} km`))));
+      const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
+      const f = dialogue('Choisir mes webcams', el('form', { onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api('webcams_choisir', {}, { ids: coches.map((c) => c.firstChild).filter((c) => c.checked).map((c) => c.value) });
+          f.close();
+          peindreWebcams();
+        } catch (x) { erreur.textContent = x.message; erreur.hidden = false; }
+      } }, el('div', { classe: 'choix-webcams' }, coches.length ? coches : el('p', {}, 'Aucune webcam trouvée à moins de 60 km.')), erreur, el('button', { classe: 'principal' }, 'Enregistrer')));
+    }
+
+    async function peindreWebcams() {
+      const v = vue;
+      let d;
+      const titre = (bouton) => el('div', { classe: 'titre-webcams' }, el('h2', {}, 'Webcams autour de chez vous'), bouton);
+      try { d = await api('webcams'); } catch (x) { if (vue === v) v.webcams.replaceChildren(titre(null), el('p', { classe: 'discret' }, x.message)); return; }
+      if (vue !== v) return;
+      if (!d.connecte) {
+        const f = formulaire('Webcams autour de chez vous', [
+          el('p', {}, 'Windy demande une clé gratuite pour afficher ses webcams.'),
+          el('ol', { classe: 'etapes' },
+            el('li', {}, 'Ouvrez ', el('a', { href: 'https://api.windy.com/keys', target: '_blank', rel: 'noopener noreferrer' }, 'la page des clés de Windy'), ' et connectez-vous.'),
+            el('li', {}, 'Créez une clé pour le service « Webcams API ».'),
+            el('li', {}, 'Collez-la ici. Une clé neuve peut mettre quelques minutes à fonctionner.')),
+          el('label', {}, 'Clé Windy', el('input', { type: 'password', name: 'cle', required: true, autocomplete: 'off', spellcheck: 'false' }))
+        ], 'Connecter', async (form) => { await api('webcams_connecter', {}, { cle: form.cle.value }); etat = await api('etat'); peindreWebcams(); });
+        v.webcams.replaceChildren(f);
+        return;
+      }
+      v.webcams.replaceChildren(
+        titre(el('button', { classe: 'secondaire', type: 'button', onclick: choisirWebcams }, 'Choisir mes webcams')),
+        d.webcams.length ? el('div', { classe: 'grille-webcams' }, d.webcams.map((w) => el('a', { classe: 'webcam', href: w.page, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); ouvrirWebcam(w); } },
+          el('span', { classe: 'vue-webcam' }, w.image ? el('img', { src: w.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : null),
+          el('strong', {}, w.titre), el('small', {}, [`${w.distance} km`, w.le ? moment(w.le) : ''].filter(Boolean).join(', '))))) : el('p', { classe: 'discret' }, 'Aucune webcam choisie.'),
+        el('p', { classe: 'discret' }, el('a', { href: 'https://www.windy.com/webcams', target: '_blank', rel: 'noopener noreferrer' }, 'Webcams fournies par Windy.com'), ', ', el('a', { href: 'https://www.windy.com/webcams/add', target: '_blank', rel: 'noopener noreferrer' }, 'ajouter une webcam')));
+    }
+
+    async function rafraichir(force) {
+      const v = vue;
+      if (!v) return;
+      if (v.releve) v.releve.disabled = true;
+      try {
+        const d = await api('meteo', force ? { force: 1 } : {});
+        if (vue !== v) return;
+        if (!d.lieu) { ecranLieu(); return; }
+        if (!v.lieu) { v.lieu = d.lieu; v.carte.replaceChildren(...peindreCarte(d.lieu)); }
+        dernier = Date.now();
+        peindrePrevisions(d);
+      } catch (x) { if (vue === v && !v.lieu) v.previsions.replaceChildren(el('p', { classe: 'message' }, x.message)); else if (force) avis(x.message); }
+      if (vue !== v) return;
+      v.releve.disabled = false;
+      if (v.lieu) await peindreWebcams();
+    }
+
+    function entete(outils) {
+      const date = el('p', { classe: 'discret' });
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Météo'), date), rubriques('meteo'), el('div', { classe: 'outils serres' }, outils))];
+    }
+    const boutonMode = () => el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune'));
+
+    async function ecran() {
+      document.title = 'Météo, Mon fil';
+      const releve = el('button', { classe: 'carre', type: 'button', 'aria-label': 'Actualiser la météo', title: 'Actualiser', onclick: () => rafraichir(true) }, icone('releve'));
+      const [date, haut] = entete([releve, el('button', { classe: 'secondaire', type: 'button', title: 'Changer de commune', 'aria-label': 'Changer de commune', onclick: () => ecranLieu(true) }, 'Commune'), boutonMode()]);
+      vue = { date, releve, carte: el('section', { classe: 'carte-meteo', 'aria-label': 'Carte' }), previsions: el('section', { classe: 'previsions', 'aria-label': 'Prévisions' }, el('p', { classe: 'message' }, 'Chargement…')), webcams: el('section', { classe: 'webcams', 'aria-label': 'Webcams' }) };
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, el('main', { classe: 'meteo' }, el('div', { classe: 'meteo-haut' }, vue.carte, vue.previsions), vue.webcams,
+        el('p', { classe: 'discret' }, 'Prévisions : ', el('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener noreferrer' }, 'Open-Meteo.com'), '. Carte : ', el('a', { href: 'https://www.windy.com', target: '_blank', rel: 'noopener noreferrer' }, 'Windy.com'), '.'))));
+      scrollTo(0, 0);
+      await rafraichir(false);
+      clearInterval(minuterie);
+      // Prévisions et images sont renouvelées toutes les 8 minutes, avant l'expiration des images.
+      minuterie = setInterval(() => { if (vue && !document.hidden && Date.now() - dernier > 470000 && !document.querySelector('dialog[open]')) rafraichir(false); }, 60000);
+    }
+
+    function ecranLieu(retour = false) {
+      vue = null;
+      const [, haut] = entete([boutonMode()]);
+      const resultats = el('div', { classe: 'lieux' });
+      const champ = el('input', { type: 'search', name: 'q', required: true, minlength: 2, placeholder: 'Nom ou code postal' });
+      const f = formulaire('Votre commune', [el('p', {}, 'Elle sert à centrer la carte et à afficher vos prévisions.'), el('label', {}, 'Commune', champ)], 'Rechercher', async () => {
+        const d = await api('meteo_lieux', { q: champ.value });
+        resultats.replaceChildren(...(d.lieux.length ? d.lieux.map((l) => el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+          try { await api('meteo_lieu', {}, l); ecran(); } catch (x) { avis(x.message); }
+        } }, el('strong', {}, l.nom), l.detail ? ` ${l.detail}` : '')) : [el('p', {}, 'Aucune commune trouvée. Essayez avec le code postal.')]));
+      });
+      f.append(resultats);
+      if (retour) f.append(el('button', { classe: 'lien', type: 'button', onclick: ecran }, 'Annuler'));
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, el('main', { classe: 'connexion' }, f)));
+      champ.focus();
+    }
+
+    return { ecran, quitter() { vue = null; clearInterval(minuterie); } };
+  })();
+
   // --- Navigation ------------------------------------------------------
 
   function afficher() {
@@ -1428,6 +1620,7 @@
     notes.quitter();
     videos.quitter();
     sport.quitter();
+    meteo.quitter();
     const h = location.hash.slice(1);
     const n = h.match(/^note\/([0-9a-f-]{32,36})$/);
     const v = h.match(/^video\/([\w-]{11})$/);
@@ -1436,6 +1629,7 @@
     else if (h === 'reglages') ecranReglages();
     else if (h === 'notes') { mur = null; notes.ecran(); }
     else if (n) { mur = null; notes.lire(n[1]); }
+    else if (h === 'meteo') { mur = null; meteo.ecran(); }
     else if (h === 'sport') { mur = null; sport.ecran(); }
     else if (h === 'youtube') { mur = null; videos.ecran(); }
     else if (v) { mur = null; videos.lire(v[1]); }
@@ -1446,7 +1640,7 @@
   history.scrollRestoration = 'manual';
   addEventListener('scroll', () => { if (mur && !/^#./.test(location.hash)) defilement = scrollY; }, { passive: true });
   addEventListener('hashchange', (e) => {
-    if (/^#./.test(location.hash) && !['#notes', '#youtube', '#sport'].includes(location.hash) && /^[^#]*(#(notes|youtube|sport)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
+    if (/^#./.test(location.hash) && !['#notes', '#youtube', '#sport', '#meteo'].includes(location.hash) && /^[^#]*(#(notes|youtube|sport|meteo)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
     afficher();
   });
 

@@ -5,6 +5,7 @@ require __DIR__ . '/inc/flux.php';
 require __DIR__ . '/inc/notion.php';
 require __DIR__ . '/inc/videos.php';
 require __DIR__ . '/inc/scores.php';
+require __DIR__ . '/inc/meteo.php';
 
 const PAR_PAGE = 41;
 
@@ -90,6 +91,7 @@ function etat(): array
         'perime' => est_perime(),
         'notion' => lire_reglage('notion_jeton') !== '' ? (notion_base()['nom'] ?: 'Base Notion') : '',
         'football' => lire_reglage('foot_cle') !== '',
+        'webcams' => lire_reglage('windy_cle') !== '',
         'version' => VERSION . ' du ' . DATE_VERSION,
         'commande' => '/usr/local/bin/php ' . realpath(__DIR__) . '/cron.php',
     ];
@@ -129,6 +131,14 @@ try {
                 repondre(lister((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(1000, (int) ($_GET['page'] ?? 0)))));
             case 'notes':
                 repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(100000, (int) ($_GET['debut'] ?? 0)))));
+            case 'meteo':
+                repondre(previsions(!empty($_GET['force'])));
+            case 'meteo_lieux':
+                repondre(chercher_lieux(mb_substr((string) ($_GET['q'] ?? ''), 0, 80)));
+            case 'webcams':
+                repondre(webcams_choisies());
+            case 'webcams_proches':
+                repondre(['webcams' => webcams_proches(), 'choix' => json_decode(lire_reglage('meteo_choix', '[]'), true) ?: []]);
             case 'matchs':
                 $debut = (int) ($_GET['debut'] ?? 0);
                 repondre(lister_matchs((string) ($_GET['filtre'] ?? ''), $debut, min($debut + 90000, (int) ($_GET['fin'] ?? 0))));
@@ -231,6 +241,18 @@ try {
             ecrire_reglage('mot_de_passe', password_hash((string) $d['nouveau'], PASSWORD_DEFAULT));
             requete('DELETE FROM fil_connexions WHERE jeton <> ?', [hash('sha256', $_COOKIE['monfil'])]);
             repondre(['message' => 'Mot de passe changé. Vos autres appareils devront se reconnecter.']);
+        case 'meteo_lieu':
+            choisir_lieu($d);
+            repondre([]);
+        case 'webcams_connecter':
+            connecter_windy($d);
+            repondre([]);
+        case 'webcams_deconnecter':
+            deconnecter_windy();
+            repondre(etat());
+        case 'webcams_choisir':
+            choisir_webcams($d);
+            repondre([]);
         case 'football_connecter':
             connecter_football($d);
             repondre([]);

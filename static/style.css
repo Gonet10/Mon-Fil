@@ -115,6 +115,51 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .partage .discret { margin-bottom: 6px; overflow-wrap: anywhere; }
 .partage .secondaire { min-height: 50px; display: flex; align-items: center; justify-content: center; color: var(--encre); text-decoration: none; font-size: 17px; }
 
+/* Météo */
+.meteo { display: flex; flex-direction: column; gap: 24px; }
+.meteo-haut { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 22px; }
+.carte-meteo, .previsions { background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; overflow: hidden; }
+.carte-meteo { display: flex; flex-direction: column; min-height: 640px; }
+.carte-meteo .filtres { margin: 0; padding: 12px; }
+.carte-windy { flex: 1; min-height: 440px; background: var(--trait); }
+.carte-windy iframe { width: 100%; height: 100%; border: 0; display: block; }
+.previsions { padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+.previsions h2 { font-size: 21px; }
+.maintenant { display: flex; align-items: center; gap: 18px; }
+.maintenant svg, .jours-meteo svg { color: var(--accent); flex: none; }
+.degres { font: 700 58px/1 Bricolage, sans-serif; }
+.mesures { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; padding: 14px 0; border: solid var(--trait); border-width: 1px 0; }
+.mesures span { display: block; color: var(--doux); font-size: 15px; }
+.jours-meteo { list-style: none; margin: 0; padding: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+.jours-meteo li { display: grid; grid-template-columns: 92px 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 0; line-height: 1.25; }
+.jours-meteo li + li { border-top: 1px solid var(--trait); }
+.jours-meteo li > strong::first-letter { text-transform: uppercase; }
+.jours-meteo small { display: block; color: var(--doux); font-size: 15px; }
+.extremes { font-size: 18px; white-space: nowrap; }
+.extremes span { color: var(--doux); }
+.webcams { display: flex; flex-direction: column; gap: 12px; }
+.webcams .panneau { max-width: 640px; }
+.titre-webcams { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.grille-webcams { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 18px; }
+.webcam { max-width: 400px; background: var(--carte); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; gap: 4px; padding-bottom: 14px; color: var(--encre); text-decoration: none; }
+.webcam:hover strong { text-decoration: underline; }
+.webcam strong, .webcam small { padding: 0 14px; line-height: 1.25; }
+.webcam strong { margin-top: 8px; font-family: Bricolage, sans-serif; font-size: 17px; }
+.webcam small { color: var(--doux); font-size: 15px; }
+.vue-webcam { aspect-ratio: 16 / 9; background: var(--trait); display: block; }
+.vue-webcam img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.webcam-image { max-width: 100%; display: block; margin: 0 auto; }
+.partage.tres-large { width: min(900px, calc(100% - 24px)); }
+.choix-webcams { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.choix-webcams .case { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 60px; line-height: 1.25; cursor: pointer; }
+.choix-webcams input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+.choix-webcams img { width: 88px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; flex: none; }
+.choix-webcams small { display: block; color: var(--doux); font-size: 15px; }
+.lieux { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.lieux button { text-align: left; font-weight: 400; }
+@media (max-width: 980px) { .meteo-haut { grid-template-columns: minmax(0, 1fr); } .carte-meteo { min-height: 0; } .carte-windy { flex: none; height: 460px; } }
+@media (max-width: 700px) { .meteo-haut { display: flex; flex-direction: column; } .previsions { padding: 16px; } .grille-webcams { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .webcam strong, .webcam small { padding: 0 10px; } .jours-meteo li { grid-template-columns: 86px 34px minmax(0, 1fr) auto; gap: 10px; } .previsions { display: contents; } .maintenant, .mesures, .previsions h2, .jours-meteo { background: var(--carte); } .maintenant { order: -2; padding: 16px; border: 1px solid var(--trait); border-radius: 12px; } .mesures { order: -1; padding: 14px 16px; border-width: 1px; border-radius: 12px; } .previsions h2 { padding: 16px 16px 0; margin-bottom: -22px; border-radius: 12px 12px 0 0; } .jours-meteo { padding: 6px 16px; border-radius: 0 0 12px 12px; } }
+
 /* Sport */
 .outils.serres { flex: 0 0 auto; }
 .colonne { width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
@@ -264,4 +309,5 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
   .retour span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .retour { padding-right: 10px; }
 }
-@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1 1 auto; justify-content: center; padding: 0 5px; font-size: 16px; } }
+@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1 1 auto; justify-content: center; padding: 0 3px; font-size: 15px; } }
+@media (max-width: 350px) { .rubriques { gap: 0; padding: 3px; } .rubriques a { padding: 0 2px; font-size: 14px; } }
