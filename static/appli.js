@@ -533,7 +533,7 @@
 
     /** Ajoute une image à la note, puis propose aussitôt de la recadrer. */
     function remplacer(t) {
-      choisirImage(t.note, (nouvelle) => { t.note.auto = ''; montrerImage(t, nouvelle, null); if (nouvelle) recadrer(t); });
+      choisirImage(t.note, (nouvelle, auto = false) => { t.note.auto = auto; montrerImage(t, nouvelle, null); if (nouvelle) recadrer(t); });
     }
 
     /** Fenêtre de recadrage : on déplace l'image dans le cadre, on zoome au curseur, à la molette ou à deux doigts. */
@@ -605,7 +605,7 @@
         } catch (x) { erreur.textContent = x.message; erreur.hidden = false; valider.disabled = false; }
       } },
         n.auto
-          ? el('p', { classe: 'discret' }, "Photo d'illustration choisie automatiquement, visible seulement ici. ", el('a', { href: n.auto, target: '_blank', rel: 'noopener noreferrer' }, 'Photo fournie par Pexels'))
+          ? el('p', { classe: 'discret' }, "Image créée par IA d'après le titre, visible seulement ici.")
           : el('p', { classe: 'discret' }, "Déplacez l'image dans le cadre. La photo d'origine reste entière dans Notion."),
         cadre,
         el('label', { classe: 'zoom' }, 'Zoom', zoom),
@@ -688,6 +688,17 @@
       const dire = (t) => { erreur.textContent = t; erreur.hidden = !t; };
       const valider = el('button', { classe: 'principal', disabled: true }, 'Enregistrer dans Notion');
       const champ = champImage(dire, (presente) => { valider.disabled = !presente; });
+      const ia = infos?.ia && !n.image ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+        ia.disabled = true;
+        ia.textContent = 'Création en cours…';
+        dire('');
+        try {
+          const r = await api('note_illustration', {}, { id: n.id, creer: 1 });
+          fenetre.close();
+          fini(r.image, r.auto);
+        } catch (x) { dire(x.message); ia.disabled = false; ia.textContent = "Créer avec l'IA"; }
+      } }, "Créer avec l'IA") : null;
+      if (ia) champ.boutons.append(ia);
       const form = el('form', { onsubmit: async (e) => {
         e.preventDefault();
         valider.disabled = true;
@@ -994,22 +1005,35 @@
       const boite = el('div', { classe: 'remplissage' }, el('p', { classe: 'discret' }, 'Recherche des vignettes manquantes…'));
       let enCours = false;
 
+      const retirerTout = (d) => (d.posees ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+        if (!confirm(`Retirer les ${d.posees} images créées par IA ? Vos propres images ne sont pas touchées.`)) return;
+        enCours = false;
+        try { await api('illustrations_retirer', {}, {}); liste = []; peindreBoite('Images créées par IA retirées.'); } catch (x) { avis(x.message); }
+      } }, `Retirer les ${d.posees} images`) : null);
+
       async function peindreBoite(message = '') {
         let d;
         try { d = await api('illustration'); } catch (x) { boite.replaceChildren(el('p', { classe: 'alerte' }, x.message)); return; }
         const titre = el('h3', {}, 'Vignettes manquantes');
         if (!d.cle) {
-          const cle = el('input', { type: 'password', required: true, autocomplete: 'off', spellcheck: 'false' });
+          const compte = el('input', { type: 'text', required: true, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
+          const jeton = el('input', { type: 'password', required: true, autocomplete: 'off', spellcheck: 'false' });
           const erreur = el('p', { classe: 'alerte', role: 'alert', hidden: true });
-          const b = el('button', { classe: 'secondaire' }, 'Enregistrer la clé');
+          const b = el('button', { classe: 'secondaire' }, "Connecter l'IA");
           boite.replaceChildren(titre,
-            el('p', {}, 'Mon fil peut illustrer vos notes sans image avec des photos de Pexels, une banque de photos gratuite. Créez un compte puis demandez une clé sur ', el('a', { href: 'https://www.pexels.com/fr-fr/api/', target: '_blank', rel: 'noopener noreferrer' }, 'la page Pexels'), ', et collez-la ici.'),
+            el('p', {}, "Une IA peut créer une image pour vos notes qui n'en ont pas, d'après leur titre. Le service est celui de Cloudflare, gratuit dans la limite d'une part quotidienne."),
+            el('ol', { classe: 'etapes' },
+              el('li', {}, 'Créez un compte gratuit sur ', el('a', { href: 'https://dash.cloudflare.com/sign-up', target: '_blank', rel: 'noopener noreferrer' }, 'Cloudflare'), '.'),
+              el('li', {}, 'Ouvrez la page « Workers AI », puis « Use REST API ».'),
+              el('li', {}, 'Choisissez « Create a Workers AI API Token », puis « Create API Token », et copiez la clé.'),
+              el('li', {}, "Copiez aussi l'« Account ID » affiché sur la même page.")),
             el('form', { onsubmit: async (e) => {
               e.preventDefault();
               b.disabled = true;
               erreur.hidden = true;
-              try { await api('pexels_cle', {}, { cle: cle.value }); peindreBoite(); } catch (x) { erreur.textContent = x.message; erreur.hidden = false; b.disabled = false; }
-            } }, el('label', {}, 'Clé Pexels', cle), erreur, b));
+              try { await api('ia_connecter', {}, { compte: compte.value, jeton: jeton.value }); liste = []; peindreBoite("L'IA est connectée."); } catch (x) { erreur.textContent = x.message; erreur.hidden = false; b.disabled = false; }
+            } }, el('label', {}, 'Account ID', compte), el('label', {}, 'Clé (API Token)', jeton), erreur, b),
+            ...(d.posees ? [el('p', { classe: 'discret' }, `Les ${d.posees} images déjà créées restent en place.`), retirerTout(d)] : []));
           return;
         }
         const coches = d.tags.map((t) => el('label', { classe: 'case' }, el('input', { type: 'checkbox', value: t.id, checked: d.actifs.length ? d.actifs.includes(t.id) : true }), `${t.nom} : ${t.nombre} sans image`));
@@ -1021,7 +1045,7 @@
           boite.querySelectorAll('input').forEach((c) => { c.disabled = true; });
           lancer.hidden = true;
           arreter.hidden = false;
-          etatTexte.textContent = 'Recherche des images…';
+          etatTexte.textContent = 'Création des images… Comptez quelques secondes par note.';
           const tags = choisis();
           let posees = 0;
           let fin = '';
@@ -1031,7 +1055,7 @@
             posees += r.posees;
             liste = [];
             etatTexte.textContent = `${posees} images ajoutées, ${r.restantes} notes à voir.`;
-            if (r.limite) { fin = `${posees} images ajoutées. La limite horaire de Pexels est atteinte : la relève automatique continuera pour les ${r.restantes} notes restantes.`; break; }
+            if (r.limite) { fin = `${posees} images ajoutées. La part gratuite du jour est épuisée : la suite se fera toute seule demain pour les ${r.restantes} notes restantes.`; break; }
             if (!r.restantes) { fin = `Terminé : ${posees} images ajoutées.`; break; }
             if (r.occupe) await new Promise((ok) => setTimeout(ok, 5000));
           }
@@ -1041,17 +1065,18 @@
         } }, 'Remplir les vignettes manquantes');
         const arreter = el('button', { classe: 'secondaire', type: 'button', hidden: true, onclick: () => { enCours = false; arreter.disabled = true; } }, 'Arrêter');
         boite.replaceChildren(titre,
-          el('p', {}, "Mon fil cherche d'abord une image dans la page Notion. S'il n'y en a pas, il choisit une photo Pexels d'après le titre. Ces photos restent ici : vos pages Notion ne sont pas modifiées."),
+          el('p', {}, "Mon fil cherche d'abord une image dans la page Notion. S'il n'y en a pas, l'IA en crée une d'après le titre. Ces images restent ici : vos pages Notion ne sont pas modifiées."),
           ...coches,
           el('label', { classe: 'case' }, suite, 'Faire de même pour mes prochaines notes'),
           etatTexte,
           el('div', { classe: 'choix' }, lancer, arreter,
-            d.posees ? el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
-              if (!confirm(`Retirer les ${d.posees} photos d'illustration ? Vos propres images ne sont pas touchées.`)) return;
+            retirerTout(d),
+            el('button', { classe: 'secondaire', type: 'button', onclick: async () => {
+              if (!confirm("Déconnecter l'IA ? Les images déjà créées restent en place.")) return;
               enCours = false;
-              try { await api('illustrations_retirer', {}, {}); liste = []; peindreBoite("Photos d'illustration retirées."); } catch (x) { avis(x.message); }
-            } }, `Retirer les ${d.posees} photos`) : null),
-          el('p', { classe: 'discret' }, 'Le titre des notes est envoyé à Pexels pour la recherche. ', el('a', { href: 'https://www.pexels.com', target: '_blank', rel: 'noopener noreferrer' }, 'Photos fournies par Pexels')));
+              try { await api('ia_deconnecter', {}, {}); liste = []; peindreBoite(); } catch (x) { avis(x.message); }
+            } }, "Déconnecter l'IA")),
+          el('p', { classe: 'discret' }, 'Le titre et le tag des notes concernées sont envoyés à Cloudflare pour créer les images.'));
       }
       peindreBoite();
       return boite;

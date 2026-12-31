@@ -42,6 +42,10 @@ Les noms des menus cPanel peuvent varier légèrement.
    Ouvrez « Sport » dans Mon fil et suivez les étapes affichées : il faut une clé
    gratuite de football-data.org, gardée dans « data ».
 
+9. Images créées par IA (facultatif)
+   Réglages, encart « Notes Notion » : l'identifiant de compte et la clé Cloudflare
+   sont gardés dans « data ». « Déconnecter l'IA » les efface de votre site.
+
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
 
