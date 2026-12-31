@@ -115,6 +115,45 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .partage .discret { margin-bottom: 6px; overflow-wrap: anywhere; }
 .partage .secondaire { min-height: 50px; display: flex; align-items: center; justify-content: center; color: var(--encre); text-decoration: none; font-size: 17px; }
 
+/* Sport */
+.outils.serres { flex: 0 0 auto; }
+.colonne { width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.sport { display: flex; flex-direction: column; gap: 20px; }
+.jours { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.jours h2 { flex: 1 1 150px; text-align: center; font-size: 21px; }
+.jours h2::first-letter { text-transform: uppercase; }
+.jours .carre:disabled { opacity: .35; }
+.tourne svg { transform: rotate(180deg); }
+.onglets { display: flex; gap: 8px; }
+.onglets button { height: 44px; padding: 0 18px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--encre); font-weight: 700; }
+.onglets button[aria-pressed=true] { border-color: var(--accent); }
+.competition { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.competition h3 { margin: 0; font-size: 15px; }
+.competition ul { width: 100%; list-style: none; margin: 0; padding: 0; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; overflow: hidden; }
+.match { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; min-height: 64px; padding: 10px 16px; }
+.match + .match { border-top: 1px solid var(--trait); }
+.match > span:not(.score) { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.match .domicile { flex-direction: row-reverse; text-align: right; }
+.match img, .classement img { width: 28px; height: 28px; object-fit: contain; flex: none; }
+.score { min-width: 86px; text-align: center; font-variant-numeric: tabular-nums; }
+.score strong { display: block; font-size: 20px; white-space: nowrap; }
+.score small { display: block; color: var(--doux); font-size: 13px; line-height: 1.2; }
+.match.direct .score strong, .match.direct small { color: var(--alerte); }
+.gagne { font-weight: 700; }
+.match .suivie > span { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.classement { width: 100%; border-collapse: collapse; background: var(--carte); border-radius: 12px; font-variant-numeric: tabular-nums; }
+.classement th, .classement td { padding: 6px 8px; text-align: center; border-bottom: 1px solid var(--trait); }
+.classement th { color: var(--doux); font-size: 14px; }
+.classement th:nth-child(2), .classement td:nth-child(2) { width: 100%; text-align: left; }
+.classement td:nth-child(2) span { display: flex; align-items: center; gap: 10px; line-height: 1.2; }
+.classement tr.suivie td:nth-child(2) { font-weight: 700; box-shadow: inset 3px 0 var(--accent); }
+.classement .etoile { width: 44px; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.ailleurs .secondaire { display: flex; align-items: center; color: var(--encre); text-decoration: none; }
+.ailleurs { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 20px; border-top: 1px solid var(--trait); }
+.ailleurs h2 { font-size: 20px; }
+.ailleurs p { margin: 0; }
+@media (max-width: 560px) { .match > span:not(.score) { flex-direction: column; gap: 6px; text-align: center; font-size: 16px; overflow-wrap: break-word; hyphens: auto; } .match { gap: 8px; padding: 10px; } .score { min-width: 70px; } .classement .large { display: none; } .classement th, .classement td { padding: 4px 5px; } }
+
 /* YouTube */
 .option { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; margin: -8px 0 12px; width: fit-content; cursor: pointer; }
 .option input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
@@ -225,4 +264,4 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
   .retour span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .retour { padding-right: 10px; }
 }
-@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1; justify-content: center; padding: 0 8px; } }
+@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1 1 auto; justify-content: center; padding: 0 5px; font-size: 16px; } }

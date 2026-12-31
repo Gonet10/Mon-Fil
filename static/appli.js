@@ -136,7 +136,7 @@
   /** Passage entre les sections du site. */
   function rubriques(active) {
     const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, nom);
-    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'));
+    return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'), lien('sport', 'Sport', '#sport'));
   }
 
   // --- Mur -------------------------------------------------------------
@@ -422,6 +422,7 @@
             ? el('p', { classe: 'discret' }, 'La relève automatique fonctionne.')
             : [el('p', { classe: 'discret' }, "La relève se fait à l'ouverture du site. Pour qu'elle ait lieu aussi en votre absence, créez une tâche Cron dans cPanel, toutes les 30 minutes, avec cette commande :"), el('p', { classe: 'commande' }, etat.commande)]),
         videos.reglages(),
+        etat.football ? el('section', { classe: 'panneau' }, el('h2', {}, 'Sport'), el('p', {}, 'Connecté à football-data.org.'), el('div', {}, el('button', { classe: 'secondaire', type: 'button', onclick: () => { if (confirm('Déconnecter football-data.org ? La section Sport sera vidée.')) agir('football_deconnecter', {}); } }, 'Déconnecter'))) : null,
         el('section', { classe: 'panneau' },
           el('h2', {}, 'Notes Notion'),
           etat.notion
@@ -1233,12 +1234,175 @@
     return { ecran, lire, reglages, quitter() { vue = null; } };
   })();
 
+  // --- Sport -----------------------------------------------------------
+
+  const sport = (() => {
+    const AUTRES = [['Rugby', 'rugby'], ['Tennis', 'tennis'], ['Basket', 'basket'], ['Handball', 'handball'], ['Volley', 'volleyball'], ['Hockey', 'hockey']];
+    let filtre = '';
+    let jour = null;       // minuit, heure locale
+    let montre = 'matchs';
+    let vue = null;
+    let numero = 0;
+    let releve = false;
+    let minuterie;
+
+    const minuit = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const decaler = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const s = (d) => Math.floor(d.getTime() / 1000);
+    const nomJour = (d) => {
+      const ecart = Math.round((d - minuit()) / 86400000);
+      const date = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(d);
+      return ({ '-1': 'Hier, ', 0: "Aujourd'hui, ", 1: 'Demain, ' }[ecart] || '') + date;
+    };
+    const ecusson = (e) => (e.ecusson ? el('img', { src: e.ecusson, alt: '', width: 28, height: 28, loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (x) => x.target.remove() }) : null);
+
+    function ligneMatch(m, equipes) {
+      const joue = m.butsDom !== null && !['SCHEDULED', 'TIMED', 'POSTPONED', 'CANCELLED'].includes(m.statut);
+      const enCours = ['IN_PLAY', 'PAUSED'].includes(m.statut);
+      const note = { IN_PLAY: 'En cours', PAUSED: 'Mi-temps', POSTPONED: 'Reporté', CANCELLED: 'Annulé', SUSPENDED: 'Interrompu', AWARDED: 'Sur tapis vert', FINISHED: m.tirs ? `Tirs au but ${m.tirs}` : m.prolongation ? 'Après prolongation' : 'Terminé' }[m.statut] || '';
+      const cote = (e, buts, autres, classe) => el('span', { classe: classe + (equipes.includes(e.id) ? ' suivie' : '') + (joue && !enCours && buts > autres ? ' gagne' : '') }, ecusson(e), el('span', {}, e.nom));
+      return el('li', { classe: 'match' + (enCours ? ' direct' : '') },
+        cote(m.dom, m.butsDom, m.butsExt, 'domicile'),
+        el('span', { classe: 'score' }, el('strong', {}, joue ? `${m.butsDom} - ${m.butsExt}` : heure(m.moment)), note ? el('small', {}, note) : null),
+        cote(m.ext, m.butsExt, m.butsDom, 'exterieur'));
+    }
+
+    function peindreMatchs(d) {
+      const groupes = [];
+      const suivis = filtre ? [] : d.matchs.filter((m) => d.equipes.includes(m.dom.id) || d.equipes.includes(m.ext.id));
+      if (suivis.length) groupes.push(['Mes équipes', '#53636F', suivis]);
+      for (const c of d.competitions) {
+        const l = d.matchs.filter((m) => m.comp === c.id && !suivis.includes(m));
+        if (l.length) groupes.push([c.nom, c.couleur, l]);
+      }
+      const aller = (t) => () => { jour = minuit(new Date(t * 1000)); charger(); };
+      const fleche = (t, nom, retourne) => el('button', { classe: 'carre' + (retourne ? '' : ' tourne'), type: 'button', disabled: !t, 'aria-label': nom, title: nom, onclick: aller(t) }, icone('retour'));
+      const aujourdhui = Math.abs(jour - minuit()) < 3600000;
+      vue.corps.replaceChildren(
+        el('div', { classe: 'jours' }, fleche(d.avant, 'Matchs précédents', true), el('h2', {}, nomJour(jour)), fleche(d.apres, 'Matchs suivants', false),
+          aujourdhui ? null : el('button', { classe: 'secondaire', type: 'button', onclick: () => { jour = minuit(); charger(); } }, "Aujourd'hui")),
+        ...groupes.map(([nom, couleur, l]) => el('section', { classe: 'competition', teinte: couleur }, el('h3', { classe: 'etiquette' }, nom), el('ul', {}, l.map((m) => ligneMatch(m, d.equipes))))),
+        groupes.length ? '' : el('div', { classe: 'message' },
+          el('p', {}, filtre === 'favoris' && !d.equipes.length ? "Aucune équipe suivie. Choisissez une compétition, puis « Classement », et appuyez sur l'étoile de vos équipes." : 'Aucun match ce jour-là.'),
+          d.apres ? el('button', { classe: 'secondaire', type: 'button', onclick: aller(d.apres) }, `Prochains matchs : ${nomJour(minuit(new Date(d.apres * 1000)))}`) : null));
+    }
+
+    async function peindreClassement() {
+      const n = ++numero;
+      vue.corps.replaceChildren(el('p', { classe: 'message' }, 'Chargement du classement…'));
+      let d;
+      try { d = await api('classement', { comp: filtre }); } catch (x) { if (vue && n === numero) vue.corps.replaceChildren(el('p', { classe: 'message' }, x.message)); return; }
+      if (!vue || n !== numero) return;
+      const suivies = new Set(d.equipes);
+      const etoile = (e) => {
+        const b = el('button', { classe: 'etoile', type: 'button', 'aria-label': `Suivre ${e.nom}`, 'aria-pressed': String(suivies.has(e.id)), onclick: async () => {
+          const valeur = !suivies.has(e.id);
+          b.disabled = true;
+          try {
+            await api('equipe_suivre', {}, { id: e.id, nom: e.nom, valeur: valeur ? 1 : 0 });
+            if (valeur) suivies.add(e.id); else suivies.delete(e.id);
+            b.setAttribute('aria-pressed', String(valeur));
+            b.closest('tr').classList.toggle('suivie', valeur);
+            avis(valeur ? `${e.nom} : équipe suivie.` : `${e.nom} n'est plus suivie.`);
+          } catch (x) { avis(x.message); }
+          b.disabled = false;
+        } }, icone('etoile'));
+        return b;
+      };
+      const th = (t, titre, classe) => el('th', { scope: 'col', title: titre, classe }, t);
+      vue.corps.replaceChildren(
+        ...d.tables.map((t) => el('section', { classe: 'competition' }, t.groupe ? el('h3', {}, t.groupe) : null,
+          el('table', { classe: 'classement' },
+            el('thead', {}, el('tr', {}, th('', 'Rang'), th('Équipe'), th('Pts', 'Points'), th('J', 'Matchs joués'), th('G', 'Gagnés', 'large'), th('N', 'Nuls', 'large'), th('P', 'Perdus', 'large'), th('Diff', 'Différence de buts'), th('', 'Suivre'))),
+            el('tbody', {}, t.lignes.map((l) => el('tr', { classe: suivies.has(l.equipe.id) ? 'suivie' : '' }, el('td', {}, String(l.rang)), el('td', {}, el('span', {}, ecusson(l.equipe), l.equipe.nom)), el('td', {}, el('strong', {}, String(l.points))), el('td', {}, String(l.joues)), el('td', { classe: 'large' }, String(l.g)), el('td', { classe: 'large' }, String(l.n)), el('td', { classe: 'large' }, String(l.p)), el('td', {}, (l.diff > 0 ? '+' : '') + l.diff), el('td', {}, etoile(l.equipe))))))))
+      );
+      if (!d.tables.length) vue.corps.replaceChildren(el('p', { classe: 'message' }, 'Pas de classement pour cette compétition en ce moment.'));
+    }
+
+    function peindreEnTete(d) {
+      const bouton = (id, nom, teinte) => el('button', { type: 'button', teinte, 'aria-pressed': String(filtre === id), onclick: () => { filtre = id; if (!id || id === 'favoris') montre = 'matchs'; charger(); } }, nom);
+      vue.filtres.replaceChildren(bouton('', 'Tout'), bouton('favoris', 'Mes équipes'), ...d.competitions.map((c) => bouton(c.id, c.nom, c.couleur)));
+      const vuePossible = filtre && filtre !== 'favoris';
+      const onglet = (id, nom) => el('button', { type: 'button', 'aria-pressed': String(montre === id), onclick: () => { montre = id; charger(); } }, nom);
+      vue.onglets.replaceChildren(...(vuePossible ? [onglet('matchs', 'Matchs'), onglet('classement', 'Classement')] : []));
+      vue.onglets.hidden = !vuePossible;
+      vue.date.textContent = releve ? 'Relève des scores…' : d.derniere ? `Relevé à ${heure(d.derniere)}` : '';
+      vue.releve.disabled = releve;
+    }
+
+    async function charger(silencieux = false) {
+      const n = ++numero;
+      try {
+        const d = await api('matchs', { filtre, debut: s(jour), fin: s(decaler(jour, 1)) });
+        if (!vue || n !== numero) return null;
+        if (!d.connecte) { ecranConnexion(); return null; }
+        peindreEnTete(d);
+        if (montre === 'classement') { if (!silencieux) await peindreClassement(); } else peindreMatchs(d);
+        return d;
+      } catch (x) { if (!silencieux) avis(x.message); return null; }
+    }
+
+    async function relever(force) {
+      if (releve || !vue) return;
+      releve = true;
+      vue.releve.disabled = true;
+      vue.date.textContent = 'Relève des scores…';
+      try { await api('scores_relever', {}, { force: force ? 1 : 0 }); } catch (x) { if (force) avis(x.message); }
+      releve = false;
+      if (vue) await charger(!force);
+    }
+
+    function entete(outils) {
+      const date = el('p', { classe: 'discret' });
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Sport'), date), rubriques('sport'), el('div', { classe: 'outils serres' }, outils))];
+    }
+
+    const ailleurs = () => el('section', { classe: 'ailleurs' }, el('h2', {}, 'Autres sports et direct'),
+      el('p', { classe: 'discret' }, "Ces boutons ouvrent Flashscore."),
+      el('div', { classe: 'choix' }, [['Football en direct', ''], ...AUTRES].map(([nom, x]) => el('a', { classe: 'secondaire', href: `https://www.flashscore.fr/${x ? x + '/' : ''}`, target: '_blank', rel: 'noopener noreferrer' }, nom))));
+
+    async function ecran() {
+      document.title = 'Sport, Mon fil';
+      jour ??= minuit();
+      const actualiser = el('button', { classe: 'carre', type: 'button', 'aria-label': 'Relever les scores', title: 'Actualiser', onclick: () => relever(true) }, icone('releve'));
+      const [date, haut] = entete([actualiser, el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune'))]);
+      vue = { date, releve: actualiser, filtres: el('nav', { classe: 'filtres', 'aria-label': 'Compétitions' }), onglets: el('div', { classe: 'onglets', hidden: true }), corps: el('div', { classe: 'sport' }) };
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, vue.filtres, el('main', { classe: 'colonne' }, vue.onglets, vue.corps, ailleurs(), el('p', { classe: 'discret' }, 'Scores en différé, fournis par ', el('a', { href: 'https://www.football-data.org', target: '_blank', rel: 'noopener noreferrer' }, 'football-data.org'), '.'))));
+      scrollTo(0, 0);
+      const d = await charger();
+      if (d?.perime) relever(false);
+      clearInterval(minuterie);
+      minuterie = setInterval(() => { if (vue && !document.hidden && montre === 'matchs' && jour >= decaler(minuit(), -1)) relever(false); }, 150000);
+    }
+
+    function ecranConnexion() {
+      vue = null;
+      const [, haut] = entete([]);
+      const f = formulaire('Résultats de football', [
+        el('ol', { classe: 'etapes' },
+          el('li', {}, 'Ouvrez ', el('a', { href: 'https://www.football-data.org/client/register', target: '_blank', rel: 'noopener noreferrer' }, "la page d'inscription de football-data.org"), " et choisissez l'offre gratuite."),
+          el('li', {}, 'Vous recevez votre clé par e-mail.'),
+          el('li', {}, 'Collez-la ici.')),
+        el('label', {}, 'Clé football-data.org', el('input', { type: 'password', name: 'cle', required: true, autocomplete: 'off', spellcheck: 'false' })),
+        el('p', { classe: 'discret' }, "Cette clé reste sur votre hébergement, dans le dossier « data ».")
+      ], 'Connecter', async (form) => {
+        await api('football_connecter', {}, { cle: form.cle.value });
+        etat = await api('etat');
+        await ecran();
+      });
+      appli.replaceChildren(el('div', { classe: 'page' }, haut, el('main', { classe: 'connexion' }, f, ailleurs())));
+    }
+
+    return { ecran, quitter() { vue = null; clearInterval(minuterie); } };
+  })();
+
   // --- Navigation ------------------------------------------------------
 
   function afficher() {
     document.querySelector('.partage')?.close();
     notes.quitter();
     videos.quitter();
+    sport.quitter();
     const h = location.hash.slice(1);
     const n = h.match(/^note\/([0-9a-f-]{32,36})$/);
     const v = h.match(/^video\/([\w-]{11})$/);
@@ -1247,6 +1411,7 @@
     else if (h === 'reglages') ecranReglages();
     else if (h === 'notes') { mur = null; notes.ecran(); }
     else if (n) { mur = null; notes.lire(n[1]); }
+    else if (h === 'sport') { mur = null; sport.ecran(); }
     else if (h === 'youtube') { mur = null; videos.ecran(); }
     else if (v) { mur = null; videos.lire(v[1]); }
     else ecranMur();
@@ -1256,7 +1421,7 @@
   history.scrollRestoration = 'manual';
   addEventListener('scroll', () => { if (mur && !/^#./.test(location.hash)) defilement = scrollY; }, { passive: true });
   addEventListener('hashchange', (e) => {
-    if (/^#./.test(location.hash) && !['#notes', '#youtube'].includes(location.hash) && /^[^#]*(#(notes|youtube)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
+    if (/^#./.test(location.hash) && !['#notes', '#youtube', '#sport'].includes(location.hash) && /^[^#]*(#(notes|youtube|sport)?)?$/.test(e.oldURL) && !history.state) history.replaceState({ interne: true }, '');
     afficher();
   });
 

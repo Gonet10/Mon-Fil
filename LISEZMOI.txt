@@ -38,6 +38,10 @@ Les noms des menus cPanel peuvent varier légèrement.
    Dans les réglages, encart « Chaînes YouTube », collez le nom (@…) ou l'adresse
    de vos chaînes, une par ligne. Aucun compte ni clé n'est nécessaire.
 
+8. Section Sport (facultatif)
+   Ouvrez « Sport » dans Mon fil et suivez les étapes affichées : il faut une clé
+   gratuite de football-data.org, gardée dans « data ».
+
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.
 

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.13';
+const VERSION = '1.14';
 const DATE_VERSION = '31 décembre 2026';
 
 const DOSSIER_DATA = __DIR__ . '/../data';
@@ -79,6 +79,7 @@ function creer_tables(PDO $pdo): void
     $exact = est_mysql($pdo) ? ' CHARACTER SET ascii COLLATE ascii_bin' : '';
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_chaines (id VARCHAR(24)$exact PRIMARY KEY, nom VARCHAR(120) NOT NULL, rang INT NOT NULL DEFAULT 0, derniere INT NOT NULL DEFAULT 0)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_videos (id VARCHAR(16)$exact PRIMARY KEY, chaine VARCHAR(24)$exact NOT NULL, titre TEXT NOT NULL, texte TEXT NOT NULL, recherche TEXT NOT NULL, publie INT NOT NULL, court INT NOT NULL DEFAULT 0, vu INT NOT NULL DEFAULT 0)$fin");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS fil_matchs (id INT PRIMARY KEY, comp VARCHAR(8) NOT NULL, moment INT NOT NULL, dom INT NOT NULL, ext INT NOT NULL, fini INT NOT NULL, donnees TEXT NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_connexions (jeton CHAR(64) PRIMARY KEY, expire INT NOT NULL)$fin");
     $pdo->exec("CREATE TABLE IF NOT EXISTS fil_essais (id $id, ip CHAR(64) NOT NULL, moment INT NOT NULL)$fin");
     // MySQL n'accepte pas IF NOT EXISTS sur un index : on ignore l'erreur s'il existe déjà.

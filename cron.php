@@ -9,6 +9,7 @@ require __DIR__ . '/inc/base.php';
 require __DIR__ . '/inc/flux.php';
 require __DIR__ . '/inc/notion.php';
 require __DIR__ . '/inc/videos.php';
+require __DIR__ . '/inc/scores.php';
 if (!config()) {
     exit("Le site n'est pas encore installé.\n");
 }
@@ -19,5 +20,10 @@ if (est_perime() || in_array('--force', $argv ?? [], true)) {
 }
 if (videos_perimees()) {
     relever_videos();
+}
+try {
+    actualiser_scores();
+} catch (ErreurUtilisateur) {
+    // Nouvel essai au prochain passage.
 }
 entretenir_notes(240);
