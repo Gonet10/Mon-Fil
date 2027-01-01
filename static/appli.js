@@ -1484,12 +1484,18 @@
       const a = d.actuel;
       const [nom, image] = temps(a.code, a.jour);
       const jour = (x) => { const [y, m, j] = x.split('-').map(Number); return new Intl.DateTimeFormat('fr-FR', { weekday: 'long' }).format(new Date(y, m - 1, j)); };
-      const h = (x) => x.replace(/^0/, '').replace(':', ' h ');
+      const duree = (s) => s?.duree ? `${Math.floor(s.duree / 3600)} h ${String(Math.floor(s.duree % 3600 / 60)).padStart(2, '0')}` : '–';
+      // Écart de durée du jour avec la veille : en minutes, ou en secondes sous la minute.
+      const ecart = (s) => {
+        if (!s?.duree) return '–';
+        const n = Math.abs(s.ecart);
+        return `${s.ecart < 0 ? '−' : '+'}${n < 60 ? `${n} s` : `${Math.floor(n / 60)} min${n % 60 ? ` ${n % 60} s` : ''}`}`;
+      };
       const info = (t, v) => el('div', {}, el('span', {}, t), el('strong', {}, v));
       vue.date.textContent = `${d.lieu.nom}, relevé à ${heure(d.le)}`;
       vue.previsions.replaceChildren(
         el('div', { classe: 'maintenant' }, el('div', { classe: 'temperature' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))), (vue.avis = el('div', { classe: 'vigilance' }))),
-        el('div', { classe: 'mesures' }, info('Vent', `${a.direction} ${a.vent} km/h`), info('Humidité', `${a.humidite} %`), info('Coucher', h(d.jours[0].coucher))),
+        el('div', { classe: 'mesures' }, info('Vent', `${a.direction} ${a.vent}\u00a0km/h`), info('Humidité', `${a.humidite} %`), info('Durée du jour', duree(d.soleil)), info('Lever', d.soleil ? heure(d.soleil.lever) : '–'), info('Coucher', d.soleil ? heure(d.soleil.coucher) : '–'), info('Depuis hier', ecart(d.soleil))),
         el('h2', {}, 'Les 5 prochains jours'),
         el('ul', { classe: 'jours-meteo' }, d.jours.map((j, i) => {
           const [t, im] = temps(j.code);

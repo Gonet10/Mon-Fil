@@ -140,7 +140,7 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .alertes small { display: block; color: var(--doux); font-size: 16px; }
 .signe { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; flex: none; background: var(--alerte-fond); color: var(--alerte-encre); }
 .degres { font: 700 58px/1 Bricolage, sans-serif; }
-.mesures { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; padding: 14px 0; border: solid var(--trait); border-width: 1px 0; }
+.mesures { display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: 12px 10px; padding: 14px 0; border: solid var(--trait); border-width: 1px 0; }
 .mesures span { display: block; color: var(--doux); font-size: 15px; }
 .jours-meteo { list-style: none; margin: 0; padding: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
 .jours-meteo li { display: grid; grid-template-columns: 92px 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 0; line-height: 1.25; }
@@ -323,3 +323,4 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
 }
 @media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1 1 auto; justify-content: center; padding: 0 3px; font-size: 15px; } }
 @media (max-width: 350px) { .rubriques { gap: 0; padding: 3px; } .rubriques a { padding: 0 2px; font-size: 14px; } }
+@media (max-width: 350px) { .mesures { gap: 12px 6px; } .mesures span { font-size: 14px; } }

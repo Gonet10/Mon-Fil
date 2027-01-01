@@ -42,6 +42,44 @@ function choisir_lieu(array $d): void
     requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_avis', 'meteo_choix', 'meteo_images')");
 }
 
+/** Lever et coucher d'un jour (formules de la NOAA, bord supérieur du soleil à l'horizon) ; null si le soleil ne se lève ou ne se couche pas. */
+function soleil_du(int $minuit, float $lat, float $lon): ?array
+{
+    $r = [];
+    foreach ([-1, 1] as $sens) {
+        $t = $minuit + 43200; // affiné à chaque tour
+        for ($i = 0; $i < 3; $i++) {
+            $T = ($t / 86400 + 2440587.5 - 2451545) / 36525;
+            $l = deg2rad(fmod(280.46646 + $T * (36000.76983 + $T * 0.0003032), 360));
+            $m = deg2rad(357.52911 + $T * (35999.05029 - 0.0001537 * $T));
+            $e = 0.016708634 - $T * 0.000042037;
+            $c = sin($m) * (1.914602 - $T * 0.004817) + sin(2 * $m) * 0.019993 + sin(3 * $m) * 0.000289;
+            $o = deg2rad(125.04 - 1934.136 * $T);
+            $vraie = $l + deg2rad($c - 0.00569 - 0.00478 * sin($o));
+            $ob = deg2rad(23.439291 - 0.0130042 * $T + 0.00256 * cos($o));
+            $d = asin(sin($ob) * sin($vraie));
+            $y = tan($ob / 2) ** 2;
+            $eq = 240 * rad2deg($y * sin(2 * $l) - 2 * $e * sin($m) + 4 * $e * $y * sin($m) * cos(2 * $l) - 0.5 * $y * $y * sin(4 * $l) - 1.25 * $e * $e * sin(2 * $m));
+            $cos = (sin(deg2rad(-0.833)) - sin(deg2rad($lat)) * sin($d)) / (cos(deg2rad($lat)) * cos($d));
+            if (abs($cos) > 1) {
+                return null;
+            }
+            $t = $minuit + 43200 - $lon * 240 - $eq + $sens * 240 * rad2deg(acos($cos));
+        }
+        $r[] = (int) round($t);
+    }
+    return $r;
+}
+
+/** Lever, coucher et durée du jour, avec l'écart depuis la veille en secondes. */
+function soleil(array $lieu): ?array
+{
+    $minuit = (int) strtotime((new DateTimeImmutable('now', new DateTimeZone('Europe/Paris')))->format('Y-m-d') . ' 00:00:00 UTC');
+    $a = soleil_du($minuit, $lieu['lat'], $lieu['lon']);
+    $h = soleil_du($minuit - 86400, $lieu['lat'], $lieu['lon']);
+    return $a && $h ? ['lever' => $a[0], 'coucher' => $a[1], 'duree' => $a[1] - $a[0], 'ecart' => ($a[1] - $a[0]) - ($h[1] - $h[0])] : null;
+}
+
 /** Prévisions gardées 20 minutes ; en cas de panne, les dernières connues restent affichées. */
 function previsions(bool $force): array
 {
@@ -55,7 +93,7 @@ function previsions(bool $force): array
         [$code, $d] = lire_json((config()['openmeteo'] ?? 'https://api.open-meteo.com') . '/v1/forecast?' . http_build_query([
             'latitude' => $lieu['lat'], 'longitude' => $lieu['lon'], 'timezone' => 'Europe/Paris', 'forecast_days' => 5,
             'current' => 'temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m,wind_direction_10m',
-            'daily' => 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max,sunrise,sunset',
+            'daily' => 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max',
         ]));
         $c = $d['current'] ?? null;
         $j = $d['daily'] ?? null;
@@ -65,7 +103,6 @@ function previsions(bool $force): array
                 $jours[] = [
                     'date' => $date, 'code' => (int) ($j['weather_code'][$i] ?? 3), 'min' => (int) round($j['temperature_2m_min'][$i] ?? 0), 'max' => (int) round($j['temperature_2m_max'][$i] ?? 0),
                     'pluie' => isset($j['precipitation_probability_max'][$i]) ? (int) $j['precipitation_probability_max'][$i] : null, 'mm' => round((float) ($j['precipitation_sum'][$i] ?? 0), 1), 'rafales' => (int) round($j['wind_gusts_10m_max'][$i] ?? 0),
-                    'lever' => substr((string) ($j['sunrise'][$i] ?? ''), 11, 5), 'coucher' => substr((string) ($j['sunset'][$i] ?? ''), 11, 5),
                 ];
             }
             $garde = ['le' => time(), 'jours' => $jours, 'actuel' => [
@@ -77,7 +114,7 @@ function previsions(bool $force): array
             throw new ErreurUtilisateur('Open-Meteo ne répond pas. Réessayez dans un instant.');
         }
     }
-    return ['lieu' => $lieu] + $garde;
+    return ['lieu' => $lieu, 'soleil' => soleil($lieu)] + $garde;
 }
 
 // --- Vigilance -----------------------------------------------------------
