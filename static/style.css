@@ -125,8 +125,18 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .carte-windy iframe { width: 100%; height: 100%; border: 0; display: block; }
 .previsions { padding: 22px; display: flex; flex-direction: column; gap: 16px; }
 .previsions h2 { font-size: 21px; }
-.maintenant { display: flex; align-items: center; gap: 18px; }
-.maintenant svg, .jours-meteo svg { color: var(--accent); flex: none; }
+.maintenant { display: flex; flex-direction: column; gap: 12px; }
+.temperature { display: flex; align-items: center; gap: 18px; }
+.temperature svg, .jours-meteo svg { color: var(--accent); flex: none; }
+.vigilance { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; line-height: 1.35; }
+.vigilance a { color: inherit; }
+.verte .vigilance a { padding: 5px 12px; border-radius: 8px; background: #2E7D32; color: #FFFFFF; text-decoration: none; }
+.maintenant.jaune { background: #FFE24A; color: #14202B; }
+.maintenant.orange { background: #FFA02E; color: #14202B; }
+.maintenant.rouge { background: #C62828; color: #FFFFFF; }
+.maintenant:is(.jaune, .orange, .rouge) { margin: -22px -22px 0; padding: 22px; }
+.maintenant:is(.jaune, .orange, .rouge) svg { color: inherit; }
+@media (min-width: 701px) { .maintenant:is(.jaune, .orange, .rouge) + .mesures { border-top: 0; padding-top: 0; } }
 .degres { font: 700 58px/1 Bricolage, sans-serif; }
 .mesures { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; padding: 14px 0; border: solid var(--trait); border-width: 1px 0; }
 .mesures span { display: block; color: var(--doux); font-size: 15px; }
@@ -158,7 +168,7 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 .lieux { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .lieux button { text-align: left; font-weight: 400; }
 @media (max-width: 980px) { .meteo-haut { grid-template-columns: minmax(0, 1fr); } .carte-meteo { min-height: 0; } .carte-windy { flex: none; height: 460px; } }
-@media (max-width: 700px) { .meteo-haut { display: flex; flex-direction: column; } .previsions { padding: 16px; } .grille-webcams { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .webcam strong, .webcam small { padding: 0 10px; } .jours-meteo li { grid-template-columns: 86px 34px minmax(0, 1fr) auto; gap: 10px; } .previsions { display: contents; } .maintenant, .mesures, .previsions h2, .jours-meteo { background: var(--carte); } .maintenant { order: -2; padding: 16px; border: 1px solid var(--trait); border-radius: 12px; } .mesures { order: -1; padding: 14px 16px; border-width: 1px; border-radius: 12px; } .previsions h2 { padding: 16px 16px 0; margin-bottom: -22px; border-radius: 12px 12px 0 0; } .jours-meteo { padding: 6px 16px; border-radius: 0 0 12px 12px; } }
+@media (max-width: 700px) { .meteo-haut { display: flex; flex-direction: column; } .previsions { padding: 16px; } .grille-webcams { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .webcam strong, .webcam small { padding: 0 10px; } .jours-meteo li { grid-template-columns: 86px 34px minmax(0, 1fr) auto; gap: 10px; } .previsions { display: contents; } .maintenant, .mesures, .previsions h2, .jours-meteo { background: var(--carte); } .previsions .maintenant { order: -2; margin: 0; padding: 16px; border: 1px solid var(--trait); border-radius: 12px; } .previsions .mesures { order: -1; padding: 14px 16px; border: 1px solid var(--trait); border-radius: 12px; } .previsions h2 { padding: 16px 16px 0; margin-bottom: -22px; border-radius: 12px 12px 0 0; } .jours-meteo { padding: 6px 16px; border-radius: 0 0 12px 12px; } }
 
 /* Sport */
 .outils.serres { flex: 0 0 auto; }

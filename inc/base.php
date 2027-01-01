@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 // Affichée en bas des réglages ; à changer à chaque mise à jour.
-const VERSION = '1.16';
-const DATE_VERSION = '31 décembre 2026';
+const VERSION = '1.17';
+const DATE_VERSION = '1er janvier 2027';
 
 const DOSSIER_DATA = __DIR__ . '/../data';
 const FICHIER_CONFIG = DOSSIER_DATA . '/config.php';

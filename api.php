@@ -133,6 +133,8 @@ try {
                 repondre(lister_notes((string) ($_GET['filtre'] ?? 'tous'), mb_substr((string) ($_GET['q'] ?? ''), 0, 100), max(0, min(100000, (int) ($_GET['debut'] ?? 0)))));
             case 'meteo':
                 repondre(previsions(!empty($_GET['force'])));
+            case 'vigilance':
+                repondre(vigilance());
             case 'meteo_lieux':
                 repondre(chercher_lieux(mb_substr((string) ($_GET['q'] ?? ''), 0, 80)));
             case 'webcams':

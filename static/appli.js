@@ -1488,7 +1488,7 @@
       const info = (t, v) => el('div', {}, el('span', {}, t), el('strong', {}, v));
       vue.date.textContent = `${d.lieu.nom}, relevé à ${heure(d.le)}`;
       vue.previsions.replaceChildren(
-        el('div', { classe: 'maintenant' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))),
+        (vue.bloc = el('div', { classe: 'maintenant' }, el('div', { classe: 'temperature' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))), (vue.avis = el('div', { classe: 'vigilance' })))),
         el('div', { classe: 'mesures' }, info('Vent', `${a.direction} ${a.vent} km/h`), info('Humidité', `${a.humidite} %`), info('Coucher', h(d.jours[0].coucher))),
         el('h2', {}, 'Les 5 prochains jours'),
         el('ul', { classe: 'jours-meteo' }, d.jours.map((j, i) => {
@@ -1498,6 +1498,35 @@
             el('span', { classe: 'extremes' }, el('span', { title: 'Minimum' }, `${j.min}°`), ' ', el('strong', { title: 'Maximum' }, `${j.max}°`)));
         })));
     }
+
+    const COULEURS = ['verte', 'jaune', 'orange', 'rouge'];
+
+    function peindreVigilance(v) {
+      vue.bloc.classList.remove(...COULEURS);
+      const lien = (...t) => el('a', { href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, ...t);
+      if (!v.connue) { vue.avis.replaceChildren(lien('Vigilance indisponible, voir Météo-France')); return; }
+      const minuit = new Date(); minuit.setHours(24, 0, 0, 0);
+      const demain = new Date(minuit); demain.setDate(demain.getDate() + 1);
+      const quand = (s) => {
+        const d = new Date(s * 1000);
+        if (+d === +minuit) return 'minuit';
+        if (+d === +demain) return 'demain minuit';
+        return d < minuit ? heure(s) : d < demain ? `demain ${heure(s)}` : new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(d);
+      };
+      const noms = (l) => [...new Set(l.map((x) => x.nom))].join(', ');
+      const fort = v.cours.filter((x) => x.niveau === v.niveau);
+      const autres = v.cours.filter((x) => x.niveau < v.niveau);
+      const suite = v.suite.filter((x) => x.niveau === v.niveau_suite);
+      vue.bloc.classList.add(COULEURS[v.niveau]);
+      vue.avis.replaceChildren(...[
+        lien(el('strong', {}, `Vigilance ${COULEURS[v.niveau]}${fort.length ? ` : ${noms(fort)}` : ''}`)),
+        fort.length ? el('span', {}, `${v.departement}, jusqu'à ${quand(Math.max(...fort.map((x) => x.fin)))}. Bulletin de ${quandEmis(Math.max(...fort.map((x) => x.emis)))}.`) : null,
+        ...[2, 1].map((n) => { const l = autres.filter((x) => x.niveau === n); return l.length ? el('span', {}, `Aussi en ${COULEURS[n]} : ${noms(l)}.`) : null; }),
+        suite.length ? el('span', {}, `Ensuite, vigilance ${COULEURS[v.niveau_suite]} : ${noms(suite)}, à partir de ${quandDebut(Math.min(...suite.map((x) => x.debut)), minuit, quand)}.`) : null
+      ].filter(Boolean));
+    }
+    const quandEmis = (s) => new Date(s * 1000).toDateString() === new Date().toDateString() ? heure(s) : new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(s * 1000));
+    const quandDebut = (s, minuit, quand) => s * 1000 === +minuit ? 'minuit' : quand(s);
 
     function ouvrirWebcam(w) {
       const f = dialogue(w.titre, [
@@ -1567,6 +1596,8 @@
         if (!v.lieu) { v.lieu = d.lieu; v.carte.replaceChildren(...peindreCarte(d.lieu)); }
         dernier = Date.now();
         peindrePrevisions(d);
+        if (v.alerte) peindreVigilance(v.alerte);
+        api('vigilance').catch(() => ({ connue: false })).then((x) => { if (vue === v) { v.alerte = x; peindreVigilance(x); } });
       } catch (x) { if (vue === v && !v.lieu) v.previsions.replaceChildren(el('p', { classe: 'message' }, x.message)); else if (force) avis(x.message); }
       if (vue !== v) return;
       v.releve.disabled = false;
@@ -1585,7 +1616,7 @@
       const [date, haut] = entete([releve, el('button', { classe: 'secondaire', type: 'button', title: 'Changer de commune', 'aria-label': 'Changer de commune', onclick: () => ecranLieu(true) }, 'Commune'), boutonMode()]);
       vue = { date, releve, carte: el('section', { classe: 'carte-meteo', 'aria-label': 'Carte' }), previsions: el('section', { classe: 'previsions', 'aria-label': 'Prévisions' }, el('p', { classe: 'message' }, 'Chargement…')), webcams: el('section', { classe: 'webcams', 'aria-label': 'Webcams' }) };
       appli.replaceChildren(el('div', { classe: 'page' }, haut, el('main', { classe: 'meteo' }, el('div', { classe: 'meteo-haut' }, vue.carte, vue.previsions), vue.webcams,
-        el('p', { classe: 'discret' }, 'Prévisions : ', el('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener noreferrer' }, 'Open-Meteo.com'), '. Carte : ', el('a', { href: 'https://www.windy.com', target: '_blank', rel: 'noopener noreferrer' }, 'Windy.com'), '.'))));
+        el('p', { classe: 'discret' }, 'Prévisions : ', el('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener noreferrer' }, 'Open-Meteo.com'), '. Vigilance : ', el('a', { href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, 'Météo-France'), ', relayée par ', el('a', { href: 'https://meteoalarm.org', target: '_blank', rel: 'noopener noreferrer' }, 'MeteoAlarm'), ' avec un décalage possible. Carte : ', el('a', { href: 'https://www.windy.com', target: '_blank', rel: 'noopener noreferrer' }, 'Windy.com'), '.'))));
       scrollTo(0, 0);
       await rafraichir(false);
       clearInterval(minuterie);

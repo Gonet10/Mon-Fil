@@ -39,7 +39,7 @@ function choisir_lieu(array $d): void
         throw new ErreurUtilisateur('Lieu inconnu.');
     }
     ecrire_reglage('meteo_lieu', json_encode(['nom' => texte_requis($d, 'nom', 80), 'lat' => round($lat, 4), 'lon' => round($lon, 4)], JSON_UNESCAPED_UNICODE));
-    requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_choix', 'meteo_images')");
+    requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_vigilance', 'meteo_choix', 'meteo_images')");
 }
 
 /** Prévisions gardées 20 minutes ; en cas de panne, les dernières connues restent affichées. */
@@ -78,6 +78,80 @@ function previsions(bool $force): array
         }
     }
     return ['lieu' => $lieu] + $garde;
+}
+
+// --- Vigilance -----------------------------------------------------------
+// Vigilance de Météo-France par département, relayée par MeteoAlarm.
+
+const PHENOMENES = ['wind' => 'vent violent', 'rain-flood' => 'pluie et inondation', 'rain' => 'fortes pluies', 'flooding' => 'crues', 'thunderstorm' => 'orages', 'snow-ice' => 'neige et verglas', 'low-temperature' => 'grand froid', 'high-temperature' => 'canicule', 'avalanches' => 'avalanches', 'coastalevent' => 'vagues et submersion', 'fog' => 'brouillard', 'forest-fire' => 'feux de forêt'];
+
+function nom_simple(string $nom): string
+{
+    $nom = strtr(mb_strtolower($nom), ['à' => 'a', 'â' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'û' => 'u', 'ù' => 'u', 'ç' => 'c']);
+    return preg_replace('~[^a-z]~', '', $nom);
+}
+
+/** Avis encore valables pour un département, lus dans le flux MeteoAlarm ; null si le flux est illisible. */
+function lire_avis(string $xml, string $departement): ?array
+{
+    $doc = @simplexml_load_string($xml, null, LIBXML_NONET | LIBXML_COMPACT);
+    if (!$doc || $doc->getName() !== 'feed') {
+        return null;
+    }
+    $avis = [];
+    foreach ($doc->entry as $e) {
+        $cap = $e->children('urn:oasis:names:tc:emergency:cap:1.2');
+        $niveau = ['Moderate' => 1, 'Severe' => 2, 'Extreme' => 3][(string) $cap->severity] ?? 0;
+        $fin = (int) strtotime((string) $cap->expires);
+        if (!$niveau || $fin <= time() || (string) $cap->status !== 'Actual' || (string) $cap->message_type === 'Cancel' || nom_simple((string) $cap->areaDesc) !== nom_simple($departement)) {
+            continue;
+        }
+        $type = preg_replace('~^\w+ | warning$~i', '', (string) $cap->event);
+        $avis[] = ['nom' => PHENOMENES[strtolower($type)] ?? 'phénomène dangereux', 'niveau' => $niveau, 'debut' => (int) strtotime((string) $cap->onset), 'fin' => $fin, 'emis' => (int) strtotime((string) $cap->sent)];
+    }
+    // Pour un même phénomène et un même moment, le bulletin le plus récent remplace les précédents.
+    return array_values(array_filter($avis, function ($a) use ($avis) {
+        foreach ($avis as $b) {
+            if ($b['nom'] === $a['nom'] && $b['emis'] > $a['emis'] + 600 && $b['debut'] <= max($a['debut'], $b['emis']) && $b['fin'] >= $a['fin']) {
+                return false;
+            }
+        }
+        return true;
+    }));
+}
+
+/** Vigilance en cours et à venir ; « connue » vaut false quand la source ne répond plus depuis une heure. */
+function vigilance(): array
+{
+    $lieu = lieu_requis();
+    $inconnue = ['connue' => false];
+    if (empty($lieu['departement'])) {
+        [, $d] = lire_json((config()['geo'] ?? 'https://geo.api.gouv.fr') . '/communes?' . http_build_query(['lat' => $lieu['lat'], 'lon' => $lieu['lon'], 'fields' => 'departement']));
+        $nom = $d[0]['departement']['nom'] ?? null;
+        if (!is_string($nom) || $nom === '') {
+            return $inconnue;
+        }
+        $lieu['departement'] = $nom;
+        ecrire_reglage('meteo_lieu', json_encode($lieu, JSON_UNESCAPED_UNICODE));
+    }
+    $garde = json_decode(lire_reglage('meteo_vigilance', ''), true) ?: ['le' => 0, 'essai' => 0, 'avis' => []];
+    if (time() - $garde['le'] > 600 && time() - $garde['essai'] > 60) {
+        $garde['essai'] = time();
+        $r = telecharger([['url' => (config()['meteoalarm'] ?? 'https://feeds.meteoalarm.org') . '/feeds/meteoalarm-legacy-atom-france', 'max' => 12000000]])[0];
+        $avis = $r['code'] === 200 ? lire_avis($r['corps'], $lieu['departement']) : null;
+        if ($avis !== null) {
+            $garde = ['le' => time(), 'essai' => time(), 'avis' => $avis];
+        }
+        ecrire_reglage('meteo_vigilance', json_encode($garde, JSON_UNESCAPED_UNICODE));
+    }
+    if (time() - $garde['le'] > 3600) {
+        return $inconnue;
+    }
+    $t = time();
+    $pire = fn ($l) => $l ? max(array_column($l, 'niveau')) : 0;
+    $cours = array_values(array_filter($garde['avis'], fn ($a) => $a['debut'] <= $t && $a['fin'] > $t));
+    $suite = array_values(array_filter($garde['avis'], fn ($a) => $a['debut'] > $t));
+    return ['connue' => true, 'departement' => $lieu['departement'], 'niveau' => $pire($cours), 'cours' => $cours, 'niveau_suite' => $pire($suite), 'suite' => $suite];
 }
 
 // --- Webcams -----------------------------------------------------------
