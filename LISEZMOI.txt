@@ -48,8 +48,8 @@ Les noms des menus cPanel peuvent varier légèrement.
 
 10. Section Météo
    Ouvrez « Météo » et indiquez votre commune : prévisions et carte ne demandent
-   aucune clé. Le bloc de la température prend la couleur de la vigilance
-   Météo-France de votre département. Les webcams demandent une clé gratuite de Windy, gardée dans « data ».
+   aucune clé. Les alertes Météo-France de votre département s'affichent
+   en pastilles de couleur sous la température. Les webcams demandent une clé gratuite de Windy, gardée dans « data ».
 
 SUR TÉLÉPHONE
    Ouvrez l'adresse, puis « Ajouter à l'écran d'accueil » dans le menu du navigateur.

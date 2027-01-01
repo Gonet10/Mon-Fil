@@ -39,7 +39,7 @@ function choisir_lieu(array $d): void
         throw new ErreurUtilisateur('Lieu inconnu.');
     }
     ecrire_reglage('meteo_lieu', json_encode(['nom' => texte_requis($d, 'nom', 80), 'lat' => round($lat, 4), 'lon' => round($lon, 4)], JSON_UNESCAPED_UNICODE));
-    requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_vigilance', 'meteo_choix', 'meteo_images')");
+    requete("DELETE FROM fil_reglages WHERE cle IN ('meteo_previsions', 'meteo_avis', 'meteo_choix', 'meteo_images')");
 }
 
 /** Prévisions gardées 20 minutes ; en cas de panne, les dernières connues restent affichées. */
@@ -83,7 +83,7 @@ function previsions(bool $force): array
 // --- Vigilance -----------------------------------------------------------
 // Vigilance de Météo-France par département, relayée par MeteoAlarm.
 
-const PHENOMENES = ['wind' => 'vent violent', 'rain-flood' => 'pluie et inondation', 'rain' => 'fortes pluies', 'flooding' => 'crues', 'thunderstorm' => 'orages', 'snow-ice' => 'neige et verglas', 'low-temperature' => 'grand froid', 'high-temperature' => 'canicule', 'avalanches' => 'avalanches', 'coastalevent' => 'vagues et submersion', 'fog' => 'brouillard', 'forest-fire' => 'feux de forêt'];
+const PHENOMENES = ['wind' => 'Vent', 'rain-flood' => 'Pluie-inondation', 'rain' => 'Pluie', 'flooding' => 'Crues', 'thunderstorm' => 'Orages', 'snow-ice' => 'Neige-verglas', 'low-temperature' => 'Grand froid', 'high-temperature' => 'Canicule', 'avalanches' => 'Avalanches', 'coastalevent' => 'Vagues-submersion', 'fog' => 'Brouillard', 'forest-fire' => 'Feux de forêt'];
 
 function nom_simple(string $nom): string
 {
@@ -106,8 +106,8 @@ function lire_avis(string $xml, string $departement): ?array
         if (!$niveau || $fin <= time() || (string) $cap->status !== 'Actual' || (string) $cap->message_type === 'Cancel' || nom_simple((string) $cap->areaDesc) !== nom_simple($departement)) {
             continue;
         }
-        $type = preg_replace('~^\w+ | warning$~i', '', (string) $cap->event);
-        $avis[] = ['nom' => PHENOMENES[strtolower($type)] ?? 'phénomène dangereux', 'niveau' => $niveau, 'debut' => (int) strtotime((string) $cap->onset), 'fin' => $fin, 'emis' => (int) strtotime((string) $cap->sent)];
+        $type = strtolower(preg_replace('~^\w+ | warning$~i', '', (string) $cap->event));
+        $avis[] = ['type' => isset(PHENOMENES[$type]) ? $type : 'autre', 'nom' => PHENOMENES[$type] ?? 'Phénomène dangereux', 'niveau' => $niveau, 'debut' => (int) strtotime((string) $cap->onset), 'fin' => $fin, 'emis' => (int) strtotime((string) $cap->sent)];
     }
     // Pour un même phénomène et un même moment, le bulletin le plus récent remplace les précédents.
     return array_values(array_filter($avis, function ($a) use ($avis) {
@@ -134,7 +134,7 @@ function vigilance(): array
         $lieu['departement'] = $nom;
         ecrire_reglage('meteo_lieu', json_encode($lieu, JSON_UNESCAPED_UNICODE));
     }
-    $garde = json_decode(lire_reglage('meteo_vigilance', ''), true) ?: ['le' => 0, 'essai' => 0, 'avis' => []];
+    $garde = json_decode(lire_reglage('meteo_avis', ''), true) ?: ['le' => 0, 'essai' => 0, 'avis' => []];
     if (time() - $garde['le'] > 600 && time() - $garde['essai'] > 60) {
         $garde['essai'] = time();
         $r = telecharger([['url' => (config()['meteoalarm'] ?? 'https://feeds.meteoalarm.org') . '/feeds/meteoalarm-legacy-atom-france', 'max' => 12000000]])[0];
@@ -142,16 +142,30 @@ function vigilance(): array
         if ($avis !== null) {
             $garde = ['le' => time(), 'essai' => time(), 'avis' => $avis];
         }
-        ecrire_reglage('meteo_vigilance', json_encode($garde, JSON_UNESCAPED_UNICODE));
+        ecrire_reglage('meteo_avis', json_encode($garde, JSON_UNESCAPED_UNICODE));
     }
     if (time() - $garde['le'] > 3600) {
         return $inconnue;
     }
-    $t = time();
-    $pire = fn ($l) => $l ? max(array_column($l, 'niveau')) : 0;
-    $cours = array_values(array_filter($garde['avis'], fn ($a) => $a['debut'] <= $t && $a['fin'] > $t));
-    $suite = array_values(array_filter($garde['avis'], fn ($a) => $a['debut'] > $t));
-    return ['connue' => true, 'departement' => $lieu['departement'], 'niveau' => $pire($cours), 'cours' => $cours, 'niveau_suite' => $pire($suite), 'suite' => $suite];
+    // En cours d'abord, puis à venir ; les plus graves en tête.
+    $avis = array_values(array_filter($garde['avis'], fn ($a) => $a['fin'] > time()));
+    // Une alerte qui se prolonge au même niveau ne fait qu'une pastille.
+    usort($avis, fn ($a, $b) => $a['debut'] <=> $b['debut']);
+    $suite = [];
+    foreach ($avis as $a) {
+        $cle = $a['type'] . $a['niveau'];
+        if (isset($suite[$cle]) && $a['debut'] <= $suite[$cle]['fin']) {
+            $suite[$cle]['fin'] = max($suite[$cle]['fin'], $a['fin']);
+            $suite[$cle]['emis'] = max($suite[$cle]['emis'], $a['emis']);
+        } elseif (isset($suite[$cle])) {
+            $suite[$cle . $a['debut']] = $a;
+        } else {
+            $suite[$cle] = $a;
+        }
+    }
+    $avis = array_values($suite);
+    usort($avis, fn ($a, $b) => [$a['debut'] > time(), $b['niveau'], $a['debut']] <=> [$b['debut'] > time(), $a['niveau'], $b['debut']]);
+    return ['connue' => true, 'departement' => $lieu['departement'], 'avis' => $avis];
 }
 
 // --- Webcams -----------------------------------------------------------

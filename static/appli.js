@@ -1488,7 +1488,7 @@
       const info = (t, v) => el('div', {}, el('span', {}, t), el('strong', {}, v));
       vue.date.textContent = `${d.lieu.nom}, relevé à ${heure(d.le)}`;
       vue.previsions.replaceChildren(
-        (vue.bloc = el('div', { classe: 'maintenant' }, el('div', { classe: 'temperature' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))), (vue.avis = el('div', { classe: 'vigilance' })))),
+        el('div', { classe: 'maintenant' }, el('div', { classe: 'temperature' }, dessin(image, 84), el('div', {}, el('p', { classe: 'degres' }, `${a.temperature}°`), el('p', {}, el('strong', {}, `${nom}, ressenti ${a.ressenti}°`)))), (vue.avis = el('div', { classe: 'vigilance' }))),
         el('div', { classe: 'mesures' }, info('Vent', `${a.direction} ${a.vent} km/h`), info('Humidité', `${a.humidite} %`), info('Coucher', h(d.jours[0].coucher))),
         el('h2', {}, 'Les 5 prochains jours'),
         el('ul', { classe: 'jours-meteo' }, d.jours.map((j, i) => {
@@ -1500,33 +1500,63 @@
     }
 
     const COULEURS = ['verte', 'jaune', 'orange', 'rouge'];
+    // Pictogrammes des phénomènes : [traits, surfaces pleines], dans un carré de 32.
+    const SIGNES = {
+      wind: ['M5 4v25M5 6l23 3.800v4.400L5 18z', 'M10.500 6.900l5.500.9v8.300l-5.500 1zM21.500 8.700l6.500 1.100v4.400l-6.500 1.100z'],
+      'rain-flood': ['M9.500 15.500h13a4.700 4.700 0 0 0 .5-9.400A7.200 7.200 0 0 0 9.300 7.700a4 4 0 0 0 .2 7.800zM10 18.500l-1.200 3.500M16.500 18.500l-1.200 3.500M23 18.500l-1.200 3.500M3 27.500c2.200-2 4.300-2 6.500 0s4.300 2 6.500 0 4.300-2 6.500 0 4.300 2 6.500 0', ''],
+      rain: ['M9 18h14a5.200 5.200 0 0 0 .5-10.400A8 8 0 0 0 8.300 9.400 4.300 4.300 0 0 0 9 18zM10 22l-2 6M17 22l-2 6M24 22l-2 6', ''],
+      flooding: ['M4 15L16 4.500 28 15M8 12v7.500M24 12v7.500M13.500 19v-5h5v5M3 22.500c2.200-2 4.300-2 6.500 0s4.300 2 6.500 0 4.300-2 6.500 0 4.300 2 6.500 0M3 28c2.200-2 4.300-2 6.500 0s4.300 2 6.500 0 4.300-2 6.500 0 4.300 2 6.500 0', ''],
+      thunderstorm: ['M10.500 18.500H9a5 5 0 0 1-.7-9.900A8.500 8.500 0 0 1 24.500 7.500a5.600 5.600 0 0 1-1 11', 'M18 12l-7.500 10h5L13 30l9-11.500h-5.300z'],
+      'snow-ice': ['M16 3v26M4.700 9.500l22.600 13M27.300 9.500l-22.600 13M12.500 4.500L16 8l3.500-3.500M12.500 27.500L16 24l3.500 3.500M4.300 14l4.800-1.300L7.800 8M27.700 18l-4.800 1.300 1.300 4.700M4.300 18l4.800 1.300L7.800 24M27.700 14l-4.800-1.300L24.200 8', ''],
+      'low-temperature': ['M8 19V7a3.500 3.500 0 0 1 7 0v12a6 6 0 1 1-7 0zM24 5v12M18.800 8l10.400 6M29.200 8l-10.400 6', 'M10.500 20v-3.500h2V20a4 4 0 1 1-2 0z'],
+      'high-temperature': ['M8 19V7a3.500 3.500 0 0 1 7 0v12a6 6 0 1 1-7 0zM20 10.500a4 4 0 1 1 1 6M23.500 3v1.500M30 11.500h1M28.200 6.300l1-1M28.200 17l1 1M23.500 19v1.500', 'M10.500 20V8.500h2V20a4 4 0 1 1-2 0z'],
+      avalanches: ['M2.500 28L13 6l5 8M29 28H2.500M9 14.500l3 2 3-2.500', 'M19.500 13.500a2.200 2.200 0 1 1 0 4.400a2.200 2.200 0 1 1 0-4.400zM24.500 18a2.700 2.700 0 1 1 0 5.400a2.700 2.700 0 1 1 0-5.400zM17.500 20a2.500 2.500 0 1 1 0 5a2.500 2.500 0 1 1 0-5z'],
+      coastalevent: ['M3 22C5 11 12 5 19.500 6.500c5 1 7 6 4 8.500-2.300 1.800-5 .2-4.500-2.300-5 1.300-5.500 7.800 1 9.300H29M3 28c2.200-2 4.300-2 6.500 0s4.300 2 6.500 0 4.300-2 6.500 0 4.300 2 6.500 0', ''],
+      fog: ['M6 8h20M3 14h17M24 14h5M6 20h20M3 26h6M13 26h16', ''],
+      'forest-fire': ['M16 29c-6 0-9.500-4-9.500-9 0-6 5.500-8.500 6.500-17 5.500 3 7 7 6.500 11 1.500-.7 2.300-2 2.500-3.500 2.500 3 3.500 6 3.500 9.500 0 5-3.500 9-9.500 9z', 'M16 29c-3 0-4.700-2-4.700-4.500 0-3 3-4 4.200-7.500 3 2 5.200 4.700 5.200 7.500S19 29 16 29z'],
+      autre: ['M16 4L2.500 28h27zM16 12.500v8M16 24.300v.1', '']
+    };
+
+    function signe(type, taille = 28) {
+      const x = document.createElementNS(NS, 'svg');
+      for (const [k, v] of Object.entries({ width: taille, height: taille, viewBox: '0 0 32 32', 'aria-hidden': 'true' })) x.setAttribute(k, v);
+      const [traits, pleins] = SIGNES[type] || SIGNES.autre;
+      const p = document.createElementNS(NS, 'path');
+      for (const [k, v] of Object.entries({ d: traits, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) p.setAttribute(k, v);
+      x.append(p);
+      if (pleins) { const q = document.createElementNS(NS, 'path'); q.setAttribute('d', pleins); q.setAttribute('fill', 'currentColor'); x.append(q); }
+      return x;
+    }
+
+    /** « 18 h 00 », « minuit », « demain 6 h 00 »… */
+    function quand(s) {
+      const d = new Date(s * 1000);
+      const jour = (n) => { const x = new Date(); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() + n); return x; };
+      if (+d === +jour(1)) return 'minuit';
+      if (+d === +jour(2)) return 'demain minuit';
+      if (d >= jour(0) && d < jour(1)) return heure(s);
+      if (d >= jour(1) && d < jour(2)) return `demain ${heure(s)}`;
+      return new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(d);
+    }
+
+    function ouvrirAlertes(v) {
+      dialogue(`Vigilance, ${v.departement}`, [
+        el('ul', { classe: 'alertes' }, v.avis.map((a) => el('li', {}, el('span', { classe: `signe ${COULEURS[a.niveau]}` }, signe(a.type, 32)),
+          el('div', {}, el('strong', {}, `${a.nom}, vigilance ${COULEURS[a.niveau]}`), el('small', {}, a.debut * 1000 > Date.now() ? `À partir de ${quand(a.debut)}, jusqu'à ${quand(a.fin)}` : `En cours, jusqu'à ${quand(a.fin)}`), el('small', {}, `Bulletin : ${quand(a.emis)}`))))),
+        el('a', { classe: 'site', href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, 'Consignes sur Météo-France')]);
+    }
 
     function peindreVigilance(v) {
-      vue.bloc.classList.remove(...COULEURS);
-      const lien = (...t) => el('a', { href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, ...t);
-      if (!v.connue) { vue.avis.replaceChildren(lien('Vigilance indisponible, voir Météo-France')); return; }
-      const minuit = new Date(); minuit.setHours(24, 0, 0, 0);
-      const demain = new Date(minuit); demain.setDate(demain.getDate() + 1);
-      const quand = (s) => {
-        const d = new Date(s * 1000);
-        if (+d === +minuit) return 'minuit';
-        if (+d === +demain) return 'demain minuit';
-        return d < minuit ? heure(s) : d < demain ? `demain ${heure(s)}` : new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(d);
-      };
-      const noms = (l) => [...new Set(l.map((x) => x.nom))].join(', ');
-      const fort = v.cours.filter((x) => x.niveau === v.niveau);
-      const autres = v.cours.filter((x) => x.niveau < v.niveau);
-      const suite = v.suite.filter((x) => x.niveau === v.niveau_suite);
-      vue.bloc.classList.add(COULEURS[v.niveau]);
-      vue.avis.replaceChildren(...[
-        lien(el('strong', {}, `Vigilance ${COULEURS[v.niveau]}${fort.length ? ` : ${noms(fort)}` : ''}`)),
-        fort.length ? el('span', {}, `${v.departement}, jusqu'à ${quand(Math.max(...fort.map((x) => x.fin)))}. Bulletin de ${quandEmis(Math.max(...fort.map((x) => x.emis)))}.`) : null,
-        ...[2, 1].map((n) => { const l = autres.filter((x) => x.niveau === n); return l.length ? el('span', {}, `Aussi en ${COULEURS[n]} : ${noms(l)}.`) : null; }),
-        suite.length ? el('span', {}, `Ensuite, vigilance ${COULEURS[v.niveau_suite]} : ${noms(suite)}, à partir de ${quandDebut(Math.min(...suite.map((x) => x.debut)), minuit, quand)}.`) : null
-      ].filter(Boolean));
+      if (!v.connue || !v.avis.length) {
+        vue.avis.replaceChildren(el('a', { classe: 'discret', href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, v.connue ? 'Aucune vigilance en cours' : 'Vigilance indisponible, voir Météo-France'));
+        return;
+      }
+      vue.avis.replaceChildren(...v.avis.map((a) => {
+        const plusTard = a.debut * 1000 > Date.now();
+        const texte = plusTard ? `${a.nom}, dès ${quand(a.debut)}` : a.nom;
+        return el('button', { type: 'button', classe: `pastille-alerte ${COULEURS[a.niveau]}${plusTard ? ' avenir' : ''}`, 'aria-label': `Vigilance ${COULEURS[a.niveau]} : ${texte}. Voir le détail`, onclick: () => ouvrirAlertes(v) }, signe(a.type), texte);
+      }));
     }
-    const quandEmis = (s) => new Date(s * 1000).toDateString() === new Date().toDateString() ? heure(s) : new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(s * 1000));
-    const quandDebut = (s, minuit, quand) => s * 1000 === +minuit ? 'minuit' : quand(s);
 
     function ouvrirWebcam(w) {
       const f = dialogue(w.titre, [
