@@ -42,7 +42,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .page { max-width: 1720px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) clamp(16px, 3vw, 40px) 48px; display: flex; flex-direction: column; gap: 20px; }
 .entete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .entete h1 { font-size: 34px; }
-.outils { display: flex; align-items: center; gap: 8px; flex: 1 1 400px; max-width: 560px; min-width: min(100%, 300px); }
+.outils { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 1 1 400px; max-width: 560px; min-width: min(100%, 300px); }
 .outils label { flex: 1 1 100px; min-width: 0; }
 .outils input { background: var(--carte); border-color: var(--trait); }
 .filtres { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * clamp(16px, 3vw, 40px)); padding: 4px clamp(16px, 3vw, 40px); }
@@ -180,7 +180,7 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 @media (max-width: 700px) { .meteo-haut { display: flex; flex-direction: column; } .previsions { padding: 16px; } .grille-webcams { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .webcam strong, .webcam small { padding: 0 10px; } .jours-meteo li { grid-template-columns: 86px 34px minmax(0, 1fr) auto; gap: 10px; } .previsions { display: contents; } .maintenant, .mesures, .previsions h2, .jours-meteo { background: var(--carte); } .previsions .maintenant { order: -2; margin: 0; padding: 16px; border: 1px solid var(--trait); border-radius: 12px; } .previsions .mesures { order: -1; padding: 14px 16px; border: 1px solid var(--trait); border-radius: 12px; } .previsions h2 { padding: 16px 16px 0; margin-bottom: -22px; border-radius: 12px 12px 0 0; } .jours-meteo { padding: 6px 16px; border-radius: 0 0 12px 12px; } }
 
 /* Sport */
-.outils.serres { flex: 0 0 auto; }
+.outils.serres { flex: 0 0 auto; min-width: 0; }
 .colonne { width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .sport { display: flex; flex-direction: column; gap: 20px; }
 .jours { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -334,3 +334,10 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
 @media (max-width: 350px) { .mesures { gap: 12px 6px; } .mesures span { font-size: 14px; } }
 .bilan { display: flex; flex-direction: column; gap: 8px; }
 .bilan:empty { display: none; }
+@media (max-width: 1330px) {
+  .entete { position: relative; }
+  .entete:has(.rubriques) > div:first-child { flex: 1 1 100%; }
+  .vers-reglages { position: absolute; top: -3px; right: 0; width: 44px; height: 44px; }
+  .outils.serres:not(:has(> :not(.vers-reglages))) { display: contents; }
+}
+@media (max-width: 860px) { .outils { justify-content: flex-start; max-width: none; } }

@@ -16,6 +16,7 @@
     crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
     releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7',
+    reglages: 'M10.1 5.2L10.4 2.5L13.6 2.5L13.9 5.2L15.5 5.8L17.5 4.2L19.8 6.5L18.2 8.5L18.8 10.1L21.5 10.4L21.5 13.6L18.8 13.9L18.2 15.5L19.8 17.5L17.5 19.8L15.5 18.2L13.9 18.8L13.6 21.5L10.4 21.5L10.1 18.8L8.5 18.2L6.5 19.8L4.2 17.5L5.8 15.5L5.2 13.9L2.5 13.6L2.5 10.4L5.2 10.1L5.8 8.5L4.2 6.5L6.5 4.2L8.5 5.8zM12 8.8a3.200 3.200 0 1 0 0 6.400a3.200 3.200 0 1 0 0-6.400',
     actus: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.500 8.500h6v3.500h-6zM7.500 15.500h6',
     notes: 'M6 3.500h8.500L19 8v12.500H6zM14 3.500V8.500h5M9 12.500h7M9 16.500h5',
     videos: 'M5.500 5h13A2.500 2.500 0 0 1 21 7.500v9a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500v-9A2.500 2.500 0 0 1 5.500 5zM10 9v6l5-3z',
@@ -138,6 +139,11 @@
     document.querySelector('meta[name=theme-color]').content = sombre ? '#10181F' : '#E9EEF1';
   }
 
+  /** Accès aux réglages, au même endroit dans toutes les sections. */
+  function boutonReglages() {
+    return el('button', { classe: 'carre vers-reglages', type: 'button', 'aria-label': 'Réglages', title: 'Réglages', onclick: () => { location.hash = 'reglages'; } }, icone('reglages'));
+  }
+
   /** Passage entre les sections du site. */
   function rubriques(active) {
     const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, icone(id, 20), nom);
@@ -251,7 +257,7 @@
           el('label', {}, el('span', { classe: 'cache' }, 'Rechercher'), champ),
           mur.releve,
           el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune')),
-          el('button', { classe: 'principal', type: 'button', onclick: () => { location.hash = 'reglages'; } }, 'Réglages'))),
+          boutonReglages())),
       mur.filtres, mur.nouveautes, el('main', {}, mur.grille, mur.message), mur.plus));
     if (filtre !== 'tous' && filtre !== 'favoris' && !etat.themes.some((t) => t.actif && String(t.id) === filtre)) { filtre = 'tous'; articles = []; }
     peindreFiltres();
@@ -399,7 +405,7 @@
 
     const cible = el('select', { name: 'theme' }, etat.themes.map((t) => el('option', { value: t.id }, t.nom)));
     appli.replaceChildren(el('div', { classe: 'page reglages' },
-      el('header', { classe: 'entete' }, el('h1', {}, 'Réglages'), el('button', { classe: 'principal', type: 'button', onclick: quitter }, 'Revenir au mur')),
+      el('header', { classe: 'entete' }, el('h1', {}, 'Réglages'), el('button', { classe: 'principal', type: 'button', onclick: quitter }, 'Retour')),
       el('section', {},
         el('h2', {}, 'Thèmes et sources'),
         el('p', {}, 'Décochez un thème pour le masquer du mur. Appuyez sur la croix pour retirer une source.'),
@@ -855,7 +861,7 @@
 
     function entete(outils) {
       const date = el('p', { classe: 'discret' });
-      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Notes'), date), rubriques('notes'), el('div', { classe: 'outils' }, outils))];
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Notes'), date), rubriques('notes'), el('div', { classe: outils.length ? 'outils' : 'outils serres' }, outils, boutonReglages()))];
     }
 
     async function ecran() {
@@ -1210,7 +1216,7 @@
           el('div', { classe: 'outils' },
             el('label', {}, el('span', { classe: 'cache' }, 'Rechercher dans les vidéos'), champ),
             actualiser,
-            el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune')))),
+            el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune')), boutonReglages())),
         vue.filtres, vue.option, el('main', {}, vue.accueil, vue.grille, vue.message), vue.plus));
       if (liste.length && infos) { peindre(); scrollTo(0, hauteur); } else { scrollTo(0, 0); await charger(true); }
       if (vue && infos?.perime && !releve) { infos.perime = false; relever(false); }
@@ -1410,7 +1416,7 @@
 
     function entete(outils) {
       const date = el('p', { classe: 'discret' });
-      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Sport'), date), rubriques('sport'), el('div', { classe: 'outils serres' }, outils))];
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Sport'), date), rubriques('sport'), el('div', { classe: 'outils serres' }, outils, boutonReglages()))];
     }
 
     const ailleurs = () => el('section', { classe: 'ailleurs' }, el('h2', {}, 'Autres sports et direct'),
@@ -1684,7 +1690,7 @@
 
     function entete(outils) {
       const date = el('p', { classe: 'discret' });
-      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Météo'), date), rubriques('meteo'), el('div', { classe: 'outils serres' }, outils))];
+      return [date, el('header', { classe: 'entete' }, el('div', {}, el('h1', {}, 'Météo'), date), rubriques('meteo'), el('div', { classe: 'outils serres' }, outils, boutonReglages()))];
     }
     const boutonMode = () => el('button', { classe: 'carre', type: 'button', 'aria-label': 'Changer de mode clair ou sombre', title: 'Clair ou sombre', onclick: basculerMode }, icone('lune'));
 
