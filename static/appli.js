@@ -1474,9 +1474,20 @@
       const cadre = el('div', { classe: 'carte-windy' });
       const montrer = () => {
         boutons.replaceChildren(...COUCHES.map(([id, nom]) => el('button', { type: 'button', 'aria-pressed': String(id === couche), onclick: () => { if (id === couche) return; couche = id; memoire.ecrire('monfil-couche', id); montrer(); } }, nom)));
-        cadre.replaceChildren(el('iframe', { src: adresseCarte(lieu), title: 'Carte météo Windy', referrerpolicy: 'strict-origin-when-cross-origin', allowfullscreen: '' }));
+        cadre.replaceChildren(el('iframe', { src: adresseCarte(lieu), title: 'Carte météo Windy', referrerpolicy: 'strict-origin-when-cross-origin', allowfullscreen: '' }), voile, fin);
       };
+      // Un voile laisse défiler la page au-dessus de la carte ; on le lève pour déplacer la carte.
+      const libre = (oui) => { voile.hidden = oui; fin.hidden = !oui; };
+      const voile = el('button', { classe: 'voile', type: 'button', onclick: () => { libre(true); fin.focus({ preventScroll: true }); } }, el('span', {}, 'Toucher pour déplacer la carte'));
+      const fin = el('button', { classe: 'fin-carte', type: 'button', hidden: true, onclick: () => libre(false) }, 'Terminer');
+      const dehors = (e) => {
+        if (!cadre.isConnected) document.removeEventListener('pointerdown', dehors);
+        else if (!cadre.contains(e.target)) libre(false);
+      };
+      document.addEventListener('pointerdown', dehors);
+      const oeil = new IntersectionObserver(([x]) => { if (x.intersectionRatio >= 0.25) return; libre(false); if (!cadre.isConnected) oeil.disconnect(); }, { threshold: 0.25 });
       montrer();
+      oeil.observe(cadre);
       return [boutons, cadre];
     }
 
@@ -1520,6 +1531,7 @@
       coastalevent: ['M3 22C5 11 12 5 19.500 6.500c5 1 7 6 4 8.500-2.300 1.800-5 .2-4.500-2.300-5 1.300-5.500 7.800 1 9.300H29M3 28c2.200-2 4.300-2 6.500 0s4.300 2 6.500 0 4.300-2 6.500 0 4.300 2 6.500 0', ''],
       fog: ['M6 8h20M3 14h17M24 14h5M6 20h20M3 26h6M13 26h16', ''],
       'forest-fire': ['M16 29c-6 0-9.500-4-9.500-9 0-6 5.500-8.500 6.500-17 5.500 3 7 7 6.500 11 1.500-.7 2.300-2 2.500-3.500 2.500 3 3.500 6 3.500 9.500 0 5-3.500 9-9.500 9z', 'M16 29c-3 0-4.700-2-4.700-4.500 0-3 3-4 4.200-7.500 3 2 5.200 4.700 5.200 7.500S19 29 16 29z'],
+      aucune: ['M7 17l6 6.500L25 9.500', ''],
       autre: ['M16 4L2.500 28h27zM16 12.500v8M16 24.300v.1', '']
     };
 
@@ -1554,7 +1566,7 @@
 
     function peindreVigilance(v) {
       if (!v.connue || !v.avis.length) {
-        vue.avis.replaceChildren(el('a', { classe: 'discret', href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, v.connue ? 'Aucune vigilance en cours' : 'Vigilance indisponible, voir Météo-France'));
+        vue.avis.replaceChildren(el('a', { classe: 'discret', href: 'https://vigilance.meteofrance.fr', target: '_blank', rel: 'noopener noreferrer' }, ...(v.connue ? [el('span', { classe: 'signe petit-signe verte' }, signe('aucune', 24)), 'Aucune vigilance en cours'] : ['Vigilance indisponible, voir Météo-France'])));
         return;
       }
       vue.avis.replaceChildren(...v.avis.map((a) => {
