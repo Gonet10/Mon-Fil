@@ -15,7 +15,12 @@
     lecture: 'M8 5.500v13l11-6.500z',
     crayon: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     corbeille: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
-    releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7'
+    releve: 'M20 11a8 8 0 1 0-.6 4M20 4v7h-7',
+    actus: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.500 8.500h6v3.500h-6zM7.500 15.500h6',
+    notes: 'M6 3.500h8.500L19 8v12.500H6zM14 3.500V8.500h5M9 12.500h7M9 16.500h5',
+    videos: 'M5.500 5h13A2.500 2.500 0 0 1 21 7.500v9a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500v-9A2.500 2.500 0 0 1 5.500 5zM10 9v6l5-3z',
+    sport: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8.300l3.600 2.600-1.400 4.200H9.800l-1.400-4.200zM12 8.300V3.200M15.600 10.900l4.800-1.600M14.200 15.100l3 4.100M9.800 15.100l-3 4.100M8.400 10.900L3.600 9.300',
+    meteo: 'M9 19.500h8.500a3.800 3.800 0 0 0 .4-7.600A5.500 5.500 0 0 0 7.600 13.100 3.300 3.300 0 0 0 9 19.500zM5.200 11.500a4 4 0 0 1 5.600-4.700M8.500 2.500v1.300M2.500 9l1.300.4M3.900 4.400l1 1M13.100 4.400l-1 1'
   };
 
   let etat = null;
@@ -135,7 +140,7 @@
 
   /** Passage entre les sections du site. */
   function rubriques(active) {
-    const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, nom);
+    const lien = (id, nom, href) => el('a', { href, 'aria-current': active === id ? 'page' : null }, icone(id, 20), nom);
     return el('nav', { classe: 'rubriques', 'aria-label': 'Sections' }, lien('actus', 'Actualités', '#'), lien('notes', 'Notes', '#notes'), lien('videos', 'YouTube', '#youtube'), lien('sport', 'Sport', '#sport'), lien('meteo', 'Météo', '#meteo'));
   }
 

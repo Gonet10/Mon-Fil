@@ -42,7 +42,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .page { max-width: 1720px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) clamp(16px, 3vw, 40px) 48px; display: flex; flex-direction: column; gap: 20px; }
 .entete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .entete h1 { font-size: 34px; }
-.outils { display: flex; align-items: center; gap: 8px; flex: 0 1 560px; min-width: min(100%, 300px); }
+.outils { display: flex; align-items: center; gap: 8px; flex: 1 1 400px; max-width: 560px; min-width: min(100%, 300px); }
 .outils label { flex: 1 1 100px; min-width: 0; }
 .outils input { background: var(--carte); border-color: var(--trait); }
 .filtres { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * clamp(16px, 3vw, 40px)); padding: 4px clamp(16px, 3vw, 40px); }
@@ -237,7 +237,8 @@ button.site { gap: 8px; background: none; color: var(--accent); }
 
 /* Notes Notion */
 .rubriques { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--carte); border: 1px solid var(--trait); }
-.rubriques a { min-height: 40px; padding: 0 16px; border-radius: 7px; display: flex; align-items: center; color: var(--encre); font-weight: 700; text-decoration: none; }
+.rubriques a { min-height: 40px; padding: 0 14px; border-radius: 7px; display: flex; align-items: center; gap: 7px; color: var(--encre); font-weight: 700; text-decoration: none; }
+.rubriques svg { flex: none; }
 .rubriques a[aria-current] { background: var(--accent); color: var(--sur-accent); }
 .nombre { font-weight: 400; }
 .ajouter { display: flex; align-items: center; gap: 6px; padding-left: 12px; flex: none; }
@@ -328,6 +329,6 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
   .retour span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .retour { padding-right: 10px; }
 }
-@media (max-width: 420px) { .rubriques { width: 100%; } .rubriques a { flex: 1 1 auto; justify-content: center; padding: 0 3px; font-size: 15px; } }
-@media (max-width: 350px) { .rubriques { gap: 0; padding: 3px; } .rubriques a { padding: 0 2px; font-size: 14px; } }
+@media (max-width: 620px) { .rubriques { width: 100%; gap: 2px; } .rubriques a { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 4px 3px; font-size: 14px; line-height: 1.1; } .rubriques svg { width: 23px; height: 23px; } }
+@media (max-width: 350px) { .rubriques { gap: 0; padding: 3px; } .rubriques a { padding: 4px 1px; } }
 @media (max-width: 350px) { .mesures { gap: 12px 6px; } .mesures span { font-size: 14px; } }
