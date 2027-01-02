@@ -608,6 +608,8 @@ function cloudflare(string $modele, array $corps, ?string $compte = null, ?strin
             return is_array($d['result'] ?? null) ? $d['result'] : [];
         }
         $motif = (int) ($d['errors'][0]['code'] ?? 0);
+        // Le filtre de contenu répond 3030 ou 8007 selon les cas ; son message, lui, ne change pas.
+        $filtre = $code === 400 && (in_array($motif, [3030, 8007], true) || stripos((string) ($d['errors'][0]['message'] ?? ''), 'NSFW') !== false);
         if ($code === 429 && $motif === 3036) {
             return null;
         }
@@ -619,11 +621,11 @@ function cloudflare(string $modele, array $corps, ?string $compte = null, ?strin
         $message = match (true) {
             in_array($code, [401, 403], true) => 'Cloudflare refuse l\'accès. Vérifiez l\'identifiant de compte et la clé.',
             $code === 404 => 'Cloudflare ne trouve pas ce compte. Vérifiez l\'identifiant de compte.',
-            $motif === 3030 => IA_REFUS,
+            $filtre => IA_REFUS,
             $code === 400 => 'Cloudflare a rejeté la demande : ' . mb_substr((string) ($d['errors'][0]['message'] ?? 'motif inconnu'), 0, 200),
             default => 'Le service d\'images ne répond pas. Réessayez dans un instant.',
         };
-        if ($modele === IA_IMAGE && $jeton === null && $motif !== 3030) {
+        if ($modele === IA_IMAGE && $jeton === null && !$filtre) {
             noter_probleme("$message (code $code-$motif)");
         }
         throw new ErreurUtilisateur($message);
