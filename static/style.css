@@ -332,3 +332,5 @@ textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--doux); borde
 @media (max-width: 620px) { .rubriques { width: 100%; gap: 2px; } .rubriques a { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 4px 3px; font-size: 14px; line-height: 1.1; } .rubriques svg { width: 23px; height: 23px; } }
 @media (max-width: 350px) { .rubriques { gap: 0; padding: 3px; } .rubriques a { padding: 4px 1px; } }
 @media (max-width: 350px) { .mesures { gap: 12px 6px; } .mesures span { font-size: 14px; } }
+.bilan { display: flex; flex-direction: column; gap: 8px; }
+.bilan:empty { display: none; }

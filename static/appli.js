@@ -478,13 +478,30 @@
       return { x, y, zoom: c.zoom };
     }
 
+    /** Couverture d'un autre site qui ne s'affiche plus : le serveur en garde une copie, ou la note redevient « sans image ». */
+    const cassees = new Set();
+    let verification = Promise.resolve();
+    function signalerCassee(n) {
+      if (cassees.has(n.id)) return;
+      cassees.add(n.id);
+      verification = verification.then(async () => {
+        try {
+          const r = await api('note_couverture', {}, { id: n.id });
+          const t = [...document.querySelectorAll('.tuile')].find((x) => x.note?.id === n.id);
+          if (t) { t.note.auto = r.auto; montrerImage(t, r.image, r.cadre); }
+          n.image = r.image;
+          n.auto = r.auto;
+        } catch { /* la tuile garde son symbole */ }
+      });
+    }
+
     function illustration(n) {
       const boite = el('div', { classe: 'vignette symbole', teinte: n.couleur });
       const symbole = () => {
         const s = n.icone.startsWith('https://') ? el('img', { classe: 'pictogramme', src: n.icone, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() }) : el('span', { 'aria-hidden': 'true' }, n.icone);
         boite.replaceChildren(s);
       };
-      if (n.image) boite.append(el('img', { src: n.image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: symbole, onload: (e) => { if (n.cadre) placer(e.target, n.cadre); } }));
+      if (n.image) boite.append(el('img', { src: n.image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: () => { symbole(); if (n.image.startsWith('https://')) signalerCassee(n); }, onload: (e) => { if (n.cadre) placer(e.target, n.cadre); } }));
       else symbole();
       return boite;
     }
@@ -1042,14 +1059,22 @@
             ...(d.posees ? [el('p', { classe: 'discret' }, `Les ${d.posees} images déjà créées restent en place.`), retirerTout(d)] : []));
           return;
         }
-        const coches = d.tags.map((t) => el('label', { classe: 'case' }, el('input', { type: 'checkbox', value: t.id, checked: d.actifs.length ? d.actifs.includes(t.id) : true }), `${t.nom} : ${t.nombre} sans image`));
+        const coches = d.tags.map((t) => el('label', { classe: 'case' }, el('input', { type: 'checkbox', value: t.id, checked: d.actifs.length ? d.actifs.includes(t.id) : t.id !== 'sans' }), `${t.nom} : ${t.nombre} sans image`));
         const suite = el('input', { type: 'checkbox', checked: d.suite });
-        const etatTexte = el('p', { classe: 'discret', role: 'status' }, message || (d.actifs.length && d.tags.some((t) => d.actifs.includes(t.id) && t.nombre) ? 'Remplissage en cours : la relève automatique continue.' : ''));
+        const etatTexte = el('p', { classe: 'discret', role: 'status' }, message || (d.actifs.length && !d.probleme && !d.pause && d.tags.some((t) => d.actifs.includes(t.id) && t.nombre) ? 'Remplissage en cours : la relève automatique continue.' : ''));
+        const bilan = el('div', { classe: 'bilan' }, [
+          d.probleme ? el('p', { classe: 'alerte' }, `Dernier essai, ${moment(d.probleme.le)} : ${d.probleme.message}`) : null,
+          d.pause ? el('p', {}, `La part gratuite du jour est épuisée. Reprise à ${heure(d.pause)}.`) : null,
+          !d.actifs.length && d.tags.some((t) => t.id !== 'sans' && t.nombre) ? el('p', {}, 'Le remplissage est arrêté. Touchez « Remplir les vignettes manquantes » pour le lancer.') : null,
+          d.derniere ? el('p', { classe: 'discret' }, `Dernière image créée ${moment(d.derniere)}.`) : null,
+          d.ecartees ? el('p', {}, `${d.ecartees} ${d.ecartees > 1 ? 'notes mises' : 'note mise'} de côté (image retirée par vous ou refusée par l'IA). `, el('button', { classe: 'lien', type: 'button', onclick: async () => { try { await api('illustrer_reprendre', {}, {}); liste = []; peindreBoite('Notes remises dans la liste.'); } catch (x) { avis(x.message); } } }, 'Les reprendre')) : null
+        ].filter(Boolean));
         const choisis = () => coches.map((c) => c.firstChild).filter((c) => c.checked).map((c) => c.value);
         const lancer = el('button', { classe: 'principal', type: 'button', onclick: async () => {
           enCours = true;
           boite.querySelectorAll('input').forEach((c) => { c.disabled = true; });
           lancer.hidden = true;
+          bilan.hidden = true;
           arreter.hidden = false;
           etatTexte.textContent = 'Création des images… Comptez quelques secondes par note.';
           const tags = choisis();
@@ -1070,7 +1095,7 @@
           if (boite.isConnected) peindreBoite(fin);
         } }, 'Remplir les vignettes manquantes');
         const arreter = el('button', { classe: 'secondaire', type: 'button', hidden: true, onclick: () => { enCours = false; arreter.disabled = true; } }, 'Arrêter');
-        boite.replaceChildren(titre,
+        boite.replaceChildren(titre, bilan,
           el('p', {}, "Mon fil cherche d'abord une image dans la page Notion. S'il n'y en a pas, l'IA en crée une d'après le titre. Ces images restent ici : vos pages Notion ne sont pas modifiées."),
           ...coches,
           el('label', { classe: 'case' }, suite, 'Faire de même pour mes prochaines notes'),

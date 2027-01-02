@@ -287,10 +287,22 @@ function note_requise(mixed $id): array
 
 /** Repère d'une note que le remplissage automatique doit laisser sans image. */
 const SANS_IMAGE = '-';
+/** Repère d'une couverture externe qui ne s'affiche plus. */
+const IMAGE_CASSEE = 'cassee';
 const SELECT_NOTES = 'SELECT n.*, v.source AS v_source, v.modifie AS v_modifie, v.verifie AS v_verifie, c.image AS c_image, c.x AS c_x, c.y AS c_y, c.zoom AS c_zoom FROM fil_notes n LEFT JOIN fil_vignettes v ON v.id = n.id LEFT JOIN fil_cadres c ON c.id = n.id';
+
+/** Vrai si la couverture est une image d'un autre site. */
+function couverture_externe(array $n): bool
+{
+    return str_starts_with($n['image'], 'https://') && !str_starts_with($n['image'], 'https://i.ytimg.com/');
+}
 
 function adresse_vignette(array $n): string
 {
+    // Une couverture externe devenue illisible est remplacée tant que la page n'a pas changé.
+    if (couverture_externe($n) && ($n['v_source'] ?? '') !== '' && (int) $n['v_modifie'] === (int) $n['modifie']) {
+        return in_array($n['v_source'], [SANS_IMAGE, IMAGE_CASSEE], true) ? '' : 'api.php?a=vignette&id=' . $n['id'] . '&v=' . hash('crc32b', $n['v_source']);
+    }
     if (str_starts_with($n['image'], 'https://') && !str_starts_with($n['image'], 'https://i.ytimg.com/')) {
         return $n['image'];
     }
@@ -452,6 +464,24 @@ function reduire_image(string $corps, int $largeur = 640): string
     return (string) ob_get_clean();
 }
 
+/** Une couverture externe ne s'affiche pas : on en garde une copie si le site l'accepte, sinon la note compte comme sans image. */
+function verifier_couverture(mixed $id): array
+{
+    $n = note_requise($id);
+    if (couverture_externe($n) && adresse_vignette($n) === $n['image']) {
+        if (!is_dir(DOSSIER_VIGNETTES)) {
+            @mkdir(DOSSIER_VIGNETTES, 0755);
+        }
+        $r = telecharger([['url' => $n['image'], 'max' => 25 * 1024 * 1024]])[0];
+        $image = $r['erreur'] === '' ? reduire_image($r['corps'], 900) : '';
+        $copiee = $image !== '' && @file_put_contents(DOSSIER_VIGNETTES . "/{$n['id']}.jpg", $image, LOCK_EX);
+        requete('DELETE FROM fil_vignettes WHERE id = ?', [$n['id']]);
+        requete('INSERT INTO fil_vignettes (id, modifie, verifie, source) VALUES (?, ?, ?, ?)', [$n['id'], (int) $n['modifie'], time(), $copiee ? 'copie ' . hash('crc32b', $n['image']) : IMAGE_CASSEE]);
+    }
+    $n = note_publique(note_requise($n['id']));
+    return ['image' => $n['image'], 'cadre' => $n['cadre'], 'auto' => $n['auto']];
+}
+
 /** Cherche et enregistre l'image de plusieurs notes ; renvoie identifiant => adresse et cadrage. */
 function preparer_vignettes(array $ids): array
 {
@@ -584,13 +614,23 @@ function cloudflare(string $modele, array $corps, ?string $compte = null, ?strin
             continue;
         }
         error_log("Mon fil, IA $modele : $code $motif " . ($d['errors'][0]['message'] ?? ''));
-        throw new ErreurUtilisateur(match (true) {
+        $message = match (true) {
             in_array($code, [401, 403], true) => 'Cloudflare refuse l\'accès. Vérifiez l\'identifiant de compte et la clé.',
             $code === 404 => 'Cloudflare ne trouve pas ce compte. Vérifiez l\'identifiant de compte.',
             $code === 400 => 'L\'IA a refusé cette demande.',
             default => 'Le service d\'images ne répond pas. Réessayez dans un instant.',
-        });
+        };
+        if ($modele === IA_IMAGE && $jeton === null) {
+            noter_probleme("$message (code $code-$motif)");
+        }
+        throw new ErreurUtilisateur($message);
     }
+}
+
+/** Garde le dernier problème pour l'afficher dans les réglages. */
+function noter_probleme(string $message): void
+{
+    ecrire_reglage('ia_probleme', json_encode(['le' => time(), 'message' => $message], JSON_UNESCAPED_UNICODE));
 }
 
 function connecter_ia(array $d): void
@@ -607,6 +647,7 @@ function connecter_ia(array $d): void
     ecrire_reglage('ia_compte', $compte);
     ecrire_reglage('ia_jeton', $jeton);
     ecrire_reglage('ia_pause', '0');
+    ecrire_reglage('ia_probleme', '');
 }
 
 /** Les images déjà créées restent en place. */
@@ -659,12 +700,17 @@ function illustrer_note(array $n): ?bool
             return null;
         }
         $image = reduire_image((string) base64_decode((string) ($r['image'] ?? ''), true), 900);
-    }
-    if (!is_dir(DOSSIER_VIGNETTES)) {
-        @mkdir(DOSSIER_VIGNETTES, 0755);
-    }
-    if ($image !== '' && @file_put_contents(DOSSIER_VIGNETTES . "/{$n['id']}.jpg", $image, LOCK_EX)) {
+        if (!is_dir(DOSSIER_VIGNETTES)) {
+            @mkdir(DOSSIER_VIGNETTES, 0755);
+        }
+        if ($image === '' || !@file_put_contents(DOSSIER_VIGNETTES . "/{$n['id']}.jpg", $image, LOCK_EX)) {
+            $message = $image === '' ? 'L\'image reçue de Cloudflare est illisible.' : 'L\'image créée n\'a pas pu être enregistrée sur votre hébergement.';
+            noter_probleme($message);
+            throw new ErreurUtilisateur($message);
+        }
         noter_illustration($n, 'auto ' . hash('crc32b', $image));
+        ecrire_reglage('ia_probleme', '');
+        ecrire_reglage('ia_derniere', (string) time());
         return true;
     }
     if (!$actuelle) {
@@ -682,7 +728,7 @@ function noter_illustration(array $n, string $source): void
 /** Notes sans image pour les tags demandés, les plus récentes d'abord. */
 function notes_sans_image(array $tags): array
 {
-    $tags = array_values(array_intersect(array_keys(NOTION_TAGS), array_filter($tags, 'is_string')));
+    $tags = array_map(fn ($t) => $t === 'sans' ? '' : $t, array_values(array_intersect([...array_keys(NOTION_TAGS), 'sans'], array_filter($tags, 'is_string'))));
     if (!$tags) {
         return [];
     }
@@ -735,7 +781,7 @@ function lancer_illustration(array $d): array
     if (!ia_connectee()) {
         throw new ErreurUtilisateur('Connectez d\'abord le service d\'images.');
     }
-    $tags = array_values(array_intersect(array_keys(NOTION_TAGS), is_array($d['tags'] ?? null) ? $d['tags'] : []));
+    $tags = array_values(array_intersect([...array_keys(NOTION_TAGS), 'sans'], is_array($d['tags'] ?? null) ? $d['tags'] : []));
     if (!$tags) {
         throw new ErreurUtilisateur('Choisissez au moins un tag.');
     }
@@ -755,9 +801,13 @@ function etat_illustration(): array
     foreach (NOTION_TAGS as $id => [$nom]) {
         $tags[] = ['id' => $id, 'nom' => $nom, 'nombre' => count(notes_sans_image([$id]))];
     }
+    $tags[] = ['id' => 'sans', 'nom' => 'À classer (sans tag)', 'nombre' => count(notes_sans_image(['sans']))];
     $actifs = json_decode(lire_reglage('notion_illustrer', '[]'), true) ?: [];
     return [
-        'cle' => ia_connectee(), 'tags' => $tags, 'actifs' => $actifs, 'suite' => lire_reglage('notion_illustrer_suite') === '1',
+        'ecartees' => (int) requete('SELECT COUNT(*) FROM fil_vignettes WHERE source = ?', [SANS_IMAGE])->fetchColumn(),
+        'probleme' => json_decode(lire_reglage('ia_probleme', ''), true) ?: null, 'derniere' => (int) lire_reglage('ia_derniere', '0'),
+        'pause' => (int) lire_reglage('ia_pause', '0') > time() ? (int) lire_reglage('ia_pause') : 0,
+        'cle' => ia_connectee(), 'tags' => $tags, 'actifs' => $actifs, 'suite' => lire_reglage('notion_illustrer_suite', '1') === '1',
         'posees' => (int) requete("SELECT COUNT(*) FROM fil_vignettes WHERE source LIKE 'auto %'")->fetchColumn(),
     ];
 }
@@ -782,6 +832,12 @@ function changer_illustration(array $d): array
         }
     }
     return note_publique(note_requise($n['id']));
+}
+
+/** Remet dans la liste les notes mises de côté (image retirée ou refusée par l'IA). */
+function reprendre_ecartees(): void
+{
+    requete('DELETE FROM fil_vignettes WHERE source = ?', [SANS_IMAGE]);
 }
 
 function retirer_illustrations(): void

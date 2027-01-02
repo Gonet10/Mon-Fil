@@ -299,6 +299,11 @@ try {
             repondre([]);
         case 'illustrer':
             repondre(lancer_illustration($d));
+        case 'illustrer_reprendre':
+            reprendre_ecartees();
+            repondre([]);
+        case 'note_couverture':
+            repondre(verifier_couverture($d['id'] ?? null));
         case 'illustrer_arreter':
             ecrire_reglage('notion_illustrer', '[]');
             repondre([]);
