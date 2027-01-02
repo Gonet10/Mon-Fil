@@ -576,6 +576,8 @@ function ajouter_image(array $d): string
 
 const IA_IMAGE = '@cf/black-forest-labs/flux-1-schnell';
 const IA_TEXTE = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+/** Le filtre de Cloudflare se trompe parfois sur des demandes anodines. */
+const IA_REFUS = 'Le filtre de Cloudflare a refusé ce sujet. Réessayez, ou ajoutez une image vous-même.';
 /** Ce que l'image doit montrer, selon le tag. */
 const IA_SUJETS = [
     'recette' => 'a cooking recipe: show the finished dish, appetizing, on a table',
@@ -617,10 +619,11 @@ function cloudflare(string $modele, array $corps, ?string $compte = null, ?strin
         $message = match (true) {
             in_array($code, [401, 403], true) => 'Cloudflare refuse l\'accès. Vérifiez l\'identifiant de compte et la clé.',
             $code === 404 => 'Cloudflare ne trouve pas ce compte. Vérifiez l\'identifiant de compte.',
-            $code === 400 => 'L\'IA a refusé cette demande.',
+            $motif === 3030 => IA_REFUS,
+            $code === 400 => 'Cloudflare a rejeté la demande : ' . mb_substr((string) ($d['errors'][0]['message'] ?? 'motif inconnu'), 0, 200),
             default => 'Le service d\'images ne répond pas. Réessayez dans un instant.',
         };
-        if ($modele === IA_IMAGE && $jeton === null) {
+        if ($modele === IA_IMAGE && $jeton === null && $motif !== 3030) {
             noter_probleme("$message (code $code-$motif)");
         }
         throw new ErreurUtilisateur($message);
@@ -653,7 +656,7 @@ function connecter_ia(array $d): void
 /** Les images déjà créées restent en place. */
 function deconnecter_ia(): void
 {
-    requete("DELETE FROM fil_reglages WHERE cle LIKE 'ia%'");
+    requete("DELETE FROM fil_reglages WHERE cle LIKE 'ia%' AND cle <> 'ia_reparation'");
     ecrire_reglage('notion_illustrer', '[]');
 }
 
@@ -693,7 +696,20 @@ function illustrer_note(array $n): ?bool
     $image = '';
     if ($titre !== '' && $titre !== 'Sans titre') {
         $demande = decrire_image($titre, $n['tag']);
-        $r = $demande === null ? null : cloudflare(IA_IMAGE, ['prompt' => $demande, 'steps' => 4, 'seed' => random_int(1, 2000000000)]);
+        $r = null;
+        for ($essai = 1; $demande !== null; $essai++) {
+            try {
+                // Ce modèle n'accepte que « prompt » et « steps » : tout autre champ fait rejeter la demande.
+                $r = cloudflare(IA_IMAGE, ['prompt' => $demande, 'steps' => 4]);
+                break;
+            } catch (ErreurUtilisateur $x) {
+                if ($x->getMessage() !== IA_REFUS || $essai === 3) {
+                    throw $x;
+                }
+            }
+            // Refus du filtre : une autre description, puis une scène neutre sur le thème du tag.
+            $demande = $essai === 1 ? decrire_image($titre, $n['tag']) : 'A calm, tidy still life photograph for ' . (IA_SUJETS[$n['tag']] ?? 'a notebook and a pen on a wooden desk') . '. Natural light, no people, no text.';
+        }
         if ($r === null) {
             // La part gratuite revient à minuit, heure universelle.
             ecrire_reglage('ia_pause', (string) (intdiv(time(), 86400) * 86400 + 86400));
@@ -759,7 +775,7 @@ function illustrer_notes(array $tags): array
         try {
             $r = illustrer_note($n);
         } catch (ErreurUtilisateur $x) {
-            if ($x->getMessage() !== 'L\'IA a refusé cette demande.') {
+            if ($x->getMessage() !== IA_REFUS) {
                 throw $x;
             }
             noter_illustration($n, SANS_IMAGE);
@@ -797,6 +813,7 @@ function lancer_illustration(array $d): array
 
 function etat_illustration(): array
 {
+    reparer_ecartees();
     $tags = [];
     foreach (NOTION_TAGS as $id => [$nom]) {
         $tags[] = ['id' => $id, 'nom' => $nom, 'nombre' => count(notes_sans_image([$id]))];
@@ -832,6 +849,15 @@ function changer_illustration(array $d): array
         }
     }
     return note_publique(note_requise($n['id']));
+}
+
+/** Avant la version 1.23, toutes les demandes étaient rejetées : les notes écartées à tort reviennent une fois. */
+function reparer_ecartees(): void
+{
+    if (lire_reglage('ia_reparation') === '') {
+        ecrire_reglage('ia_reparation', '1');
+        reprendre_ecartees();
+    }
 }
 
 /** Remet dans la liste les notes mises de côté (image retirée ou refusée par l'IA). */
@@ -885,6 +911,7 @@ function entretenir_notes(int $secondes): void
             preparer_vignettes($lot);
         }
         // Suite d'un remplissage lancé depuis les réglages.
+        reparer_ecartees();
         $tags = json_decode(lire_reglage('notion_illustrer', '[]'), true) ?: [];
         while ($tags && ia_connectee() && time() < $fin) {
             $r = illustrer_notes($tags);
